@@ -1,0 +1,29 @@
+# Web Framework & Core
+fastapi>=0.110
+uvicorn[standard]>=0.27
+pydantic>=2.5
+python-multipart
+requests>=2.31
+
+# Security & Auth
+email-validator>=2.0
+bcrypt>=4.0
+casbin>=1.35.0
+casbin-sqlalchemy-adapter>=0.5.0
+
+# LLM, Vector Store & RAG
+qdrant-client>=1.9
+llama-index
+llama-index-llms-ollama
+llama-index-vector-stores-qdrant
+llama-index-embeddings-huggingface
+sentence-transformers
+
+# Document Parsing & OCR (Hybrid Pipeline)
+pypdf>=4.0.0
+python-docx>=1.1.0
+docling
+
+# APIs & Utilities
+openai>=1.0
+python-dotenv>=1.0
