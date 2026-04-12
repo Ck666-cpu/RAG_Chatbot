@@ -3,9 +3,40 @@
 ## Project Overview
 This repository contains the Final Year Project (FYP) implementation of a **Corrective Retrieval-Augmented Generation (CRAG)** application, specifically tailored for real estate use-cases. The system operates on an MVVM (Model-View-ViewModel) architecture and offers role-based access to a real estate knowledge base through an AI-powered conversational interface.
 
-Users interact with the system to ask complex queries about properties, tenancy laws, and real estate data. The system utilizes Large Language Models (LLMs) alongside vector-based document retrieval to produce highly accurate, grounded answers, backed by evidence.
+Users interact with the system to ask complex queries about properties, tenancy laws, and real estate data. The system utilizes Large Language Models (LLMs) alongside vector-based document retrieval to produce highly accurate, grounded answers, backed by evidence. It enables users to query internal documents (e.g., tenancy agreements, policies) and receive **accurate, evidence-based answers**, while ensuring **data privacy and access control**.
 
-## System Architecture
+Unlike traditional chatbots, this system:
+
+* Uses **internal documents only (no external data leakage)**
+* Applies **Corrective RAG (CRAG)** to reduce hallucinations
+* Enforces **Role-Based Access Control (RBAC)** at both route and document levels
+
+---
+
+## 🎯 Objectives
+
+* Improve retrieval of information from unstructured real estate documents
+* Reduce hallucinated or unsupported answers from LLMs
+* Ensure **secure and controlled access** to sensitive data
+* Provide a **local, enterprise-ready AI assistant**
+
+---
+
+## 🧠 System Architecture
+
+### 🔹 Tech Stack
+
+| Component  | Technology         |
+| ---------- | ------------------ |
+| Frontend   | Streamlit          |
+| Backend    | FastAPI            |
+| Database   | SQLite             |
+| Vector DB  | Qdrant             |
+| LLM        | Phi-3 (via Ollama) |
+| Embeddings | BGE-small          |
+| Reranker   | BGE-reranker       |
+| Auth       | JWT + Casbin RBAC  |
+
 Our technology stack is partitioned into discrete layers to enhance modularity and maintainability:
 - **Frontend (View)**: Developed using `Streamlit`, offering an interactive, responsive user interface.
 - **Backend (API & Logic)**: Built with `FastAPI`, handling business logic, authentication, and orchestrating the AI pipeline.
@@ -19,6 +50,39 @@ Our technology stack is partitioned into discrete layers to enhance modularity a
 - **Document Manager**: Upload and manage knowledge base documents with automatic chunking and vector embedding.
 - **Data Visualizations**: Autonomously extracts parameters from complex queries and renders analytical charts.
 - **System Metrics & Logging**: Comprehensive dashboard to evaluate AI accuracy (BLEU/ROUGE), token usage, and latency.
+
+---
+
+## 🔄 System Workflow
+
+1. **User Authentication**
+
+   * Login with username/password (bcrypt hashed)
+   * Token-based authentication
+
+2. **Authorization**
+
+   * Route-level access via **Casbin RBAC**
+   * Document-level filtering per user
+
+3. **Query Processing (CRAG)**
+
+   * Query classification
+   * Context-aware rewriting (for follow-up questions)
+   * Retrieval from Qdrant
+   * Reranking for relevance
+   * Answerability check (CRAG logic)
+
+4. **Response Generation**
+
+   * Generated using **Phi-3**
+   * Strictly grounded on retrieved documents
+   * Fallback if insufficient evidence
+
+5. **Persistence**
+
+   * Chat sessions stored in SQLite
+   * Evidence, confidence, and metadata saved
 
 ---
 
@@ -92,3 +156,125 @@ The application seeds default high-privileged accounts upon initial database gen
 - **Master Account**: `master` / `master123`
 - **System Admin**: `admin` / `admin123`
 - **Admin Docs Password**: `Docs123` (Used to unlock the Admin Docs portal)
+
+## 🔐 Security Features
+
+* 🔒 Password hashing (bcrypt)
+* 🔑 Token-based authentication
+* 🧾 Role-Based Access Control (RBAC)
+* 📂 Document-level access restriction
+* 📊 Audit logging & RBAC metrics
+
+---
+
+## 📂 Key Features
+
+### 👤 User Features
+
+* Secure login & session management
+* Chat with document-based AI assistant
+* Persistent chat history
+* View supporting evidence & confidence
+* Pin, rename, delete chat sessions
+
+### 🛠 Admin Features
+
+* User management (create, update roles, delete)
+* Document upload & access assignment
+* System logs & monitoring dashboard
+* RBAC analytics
+
+---
+
+## 📄 Document Processing Pipeline
+
+* Upload document (PDF, images, etc.)
+* OCR-based text extraction (if needed)
+* Text cleaning & chunking
+* Embedding generation
+* Storage in **Qdrant vector database**
+
+---
+
+## 🧪 Evaluation Results
+
+| Metric        | Result                    |
+| ------------- | ------------------------- |
+| Accuracy      | 86.67%                    |
+| Precision     | 100%                      |
+| Hallucination | 0% (within evaluated set) |
+
+### 📊 Observations
+
+* Strong performance on structured queries
+* Failures mainly due to:
+
+  * OCR limitations
+  * Complex document layout
+  * Entity proximity confusion
+
+---
+
+## ⚠️ Limitations
+
+* OCR accuracy affects retrieval quality
+* Complex layouts (tables, forms) may reduce precision
+* Latency from retrieval + reranking pipeline
+* Limited handling of highly ambiguous queries
+
+---
+
+## 🚀 Future Improvements
+
+* Better document parsing (layout-aware models)
+* Optimized chunking and retrieval strategies
+* Support for structured data (tables, forms)
+* Improved reranking and confidence scoring
+* Full offline mode for all auxiliary features
+
+---
+
+### 4. Access Application
+
+* Frontend: http://localhost:8501
+* Backend API: http://localhost:8000
+
+---
+
+## 📁 Project Structure
+
+```bash
+backend/
+  app/
+    api/        # FastAPI routes
+    services/   # CRAG, vector store logic
+    db/         # database repositories
+    core/       # security & dependencies
+
+frontend/
+  # Streamlit UI
+
+nginx/
+scripts/
+docker-compose.yml
+README.md
+```
+
+---
+
+## 🧠 Key Contribution
+
+This project demonstrates that a **secure, locally deployed CRAG system** can:
+
+* Provide **accurate and grounded answers**
+* Maintain **data privacy**
+* Support **enterprise-level access control**
+
+---
+
+## ⭐ Acknowledgements
+
+* Ollama (local LLM deployment)
+* Qdrant (vector database)
+* HuggingFace (embedding & reranking models)
+* Casbin (RBAC framework)
