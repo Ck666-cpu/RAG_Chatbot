@@ -1,3 +1,4 @@
+from ui.auth import get_api_base_url
 import streamlit as st
 from ui.flash import set_flash, render_flash
 from mvvm.services.api_client import ApiClient
@@ -6,7 +7,7 @@ from mvvm.viewmodels.auth_vm import AuthViewModel
 # note: no st.set_page_config here! it's in streamlit_app.py now.
 
 # mvvm setup
-base_url = st.session_state.get("api_base_url", "http://127.0.0.1:8000")
+base_url = get_api_base_url()
 api = ApiClient(base_url=base_url, token=None)
 vm = AuthViewModel(api)
 

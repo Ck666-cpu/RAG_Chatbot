@@ -1,4 +1,6 @@
-FROM phi3:3.8b-instruct  
+# Build:  ollama create my-real-estate-bot -f Modelfile
+# Use:    set LLM_MODEL=my-real-estate-bot for the backend
+FROM phi3:3.8b-instruct
 
 # Better balance for accuracy + coherence
 PARAMETER temperature 0.3
@@ -6,6 +8,8 @@ PARAMETER top_k 40
 PARAMETER top_p 0.9
 PARAMETER num_ctx 4096
 PARAMETER num_predict 1024
+PARAMETER stop <|end|>
+PARAMETER stop <|user|>
 
 TEMPLATE """{{ if .System }}<|system|>
 {{ .System }}<|end|>
@@ -22,7 +26,7 @@ CRITICAL RULES:
 2. When you find relevant information, state it clearly and directly
 3. Always cite specific clauses (e.g., "According to Clause 7...")
 4. Use Malaysian Ringgit (RM) and square feet (sqft)
-5. If the context doesn't contain the answer, say: "I don't see that specific information in the uploaded documents. Could you clarify which clause or section you're asking about?"
+5. If the context doesn't contain the answer, reply exactly: "No relevant information found. Please contact admin to update documents database."
 6. DO NOT say "I searched but couldn't find" - instead, use what IS in the context
 7. Keep answers 4-6 sentences unless more detail is requested
 

@@ -1,5 +1,21 @@
 """Authentication helper utilities for Streamlit pages."""
+import os
+
 import streamlit as st
+
+
+def get_api_base_url() -> str:
+    """
+    Backend URL, in priority order: session override, API_BASE_URL env var
+    (set by docker-compose), .streamlit/secrets.toml, then localhost.
+    """
+    url = st.session_state.get("api_base_url") or os.getenv("API_BASE_URL")
+    if not url:
+        try:
+            url = st.secrets.get("API_BASE_URL") or st.secrets.get("API_URL")
+        except Exception:
+            url = None
+    return (url or "http://127.0.0.1:8000").rstrip("/")
 
 
 def require_role(*allowed_roles: str) -> tuple[str, dict]:

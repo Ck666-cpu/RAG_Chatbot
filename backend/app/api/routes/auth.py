@@ -10,10 +10,9 @@ router = APIRouter()
 
 
 def _attempt_keys(request: Request, username: str) -> list[str]:
-    # Use the direct peer address only; X-Forwarded-For style headers are spoofable
-    # when the backend port is reachable without the proxy.
-    client_ip = request.client.host if request.client else "unknown"
-    return [f"user:{(username or '').strip().lower()}", f"ip:{client_ip}"]
+    # Lock per username only. Every login reaches the backend through the Streamlit
+    # server, so an IP-based key would let one person lock out all users.
+    return [f"user:{(username or '').strip().lower()}"]
 
 
 @router.post("/login", response_model=AuthResponse)

@@ -208,3 +208,40 @@ class TestFeedback:
             "/chat/messages/1/feedback", json={"rating": 5}, headers={"Authorization": f"Bearer {token}"}
         )
         assert r.status_code == 422
+
+
+class TestCasbinRouteTemplates:
+    """Casbin must see the full prefixed template, whatever the FastAPI version."""
+
+    def test_route_template_includes_router_prefix(self):
+        from fastapi import APIRouter, FastAPI, Request
+        from app.core.deps import route_template
+
+        router = APIRouter()
+
+        @router.get("/documents/{filename}/access")
+        def _access(filename: str, request: Request):
+            return route_template(request)
+
+        @router.get("/documents/my")
+        def _mine(request: Request):
+            return route_template(request)
+
+        app = FastAPI()
+        app.include_router(router, prefix="/crag")
+        client = TestClient(app)
+        assert client.get("/crag/documents/my").json() == "/crag/documents/my"
+        assert client.get("/crag/documents/a%20b.pdf/access").json() == "/crag/documents/{filename}/access"
+
+    def test_real_policy_allows_staff_chat_and_denies_admin_routes(self):
+        import casbin, os
+        import app.core.security_casbin as sc
+
+        base = os.path.dirname(sc.__file__)
+        e = casbin.Enforcer(os.path.join(base, "rbac_model.conf"), os.path.join(base, "policy.csv"))
+        assert e.enforce("staff", "/crag/query_stream", "POST")
+        assert e.enforce("staff", "/chat/messages/{message_id}/feedback", "POST")
+        assert e.enforce("admin", "/crag/documents/{filename}/access", "PUT")
+        assert not e.enforce("staff", "/crag/documents", "GET")
+        assert not e.enforce("staff", "/crag/ingest", "POST")
+        assert not e.enforce("admin", "/admin/logs", "GET")

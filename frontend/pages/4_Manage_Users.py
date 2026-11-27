@@ -1,3 +1,4 @@
+from ui.auth import get_api_base_url
 import streamlit as st
 from ui.flash import set_flash, render_flash
 from ui.components import role_badge, render_user_metrics
@@ -20,7 +21,7 @@ if role not in ("admin", "master"):
 
 # mvvm setup
 token = st.session_state.get("token")
-base_url = st.session_state.get("api_base_url", "http://127.0.0.1:8000")
+base_url = get_api_base_url()
 api = ApiClient(base_url=base_url, token=token)
 vm = UsersViewModel(api)
 

@@ -1,3 +1,4 @@
+import re
 from fastapi import Header, HTTPException, Request, Depends
 from app.core.security_casbin import enforcer
 
@@ -38,12 +39,40 @@ from fastapi import Header, HTTPException, Request, Depends, BackgroundTasks
 from app.core.security_casbin import enforcer
 from app.db.repositories.rbac import RBACRepository
 
+def route_template(request: Request) -> str:
+    """
+    Full path template of the matched route, including router prefixes,
+    e.g. "/crag/documents/{filename}".
+
+    Older FastAPI versions store the prefixed path on scope["route"].path; newer
+    ones (0.12x+) store it relative to the router ("/documents/{filename}"). We
+    rebuild the prefix from the concrete request path so both work.
+    """
+    path = request.url.path
+    route = request.scope.get("route")
+    template = getattr(route, "path", None)
+    if not template:
+        return path
+    if template == path:
+        return template
+
+    params = request.path_params or {}
+    try:
+        concrete = re.sub(r"\{(\w+)(?::\w+)?\}", lambda m: str(params[m.group(1)]), template)
+    except KeyError:
+        return path
+
+    if path.endswith(concrete):
+        return path[: len(path) - len(concrete)] + template
+    return path
+
+
 def check_permission(request: Request, background_tasks: BackgroundTasks, current_user: dict = Depends(get_current_user)) -> None:
     role = current_user.get("role", "user")
     username = current_user.get("username", "unknown")
     
-    # extract path template matching strict policy (e.g. /users/{username}) or fallback to raw path
-    obj = request.scope.get("route").path if request.scope.get("route") else request.url.path
+    # path template matching the policy (e.g. /users/{username}), falling back to the raw path
+    obj = route_template(request)
     act = request.method
     
     is_allowed = enforcer.enforce(role, obj, act)

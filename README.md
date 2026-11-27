@@ -41,7 +41,7 @@ Our technology stack is partitioned into discrete layers to enhance modularity a
 - **Frontend (View)**: Developed using `Streamlit`, offering an interactive, responsive user interface.
 - **Backend (API & Logic)**: Built with `FastAPI`, handling business logic, authentication, and orchestrating the AI pipeline.
 - **Vector Database**: `Qdrant` is used to index and semantically search through real estate documents.
-- **AI/LLM Engine**: `Ollama` running `phi3:mini` locally for secure, on-premise inference. External integration with Gemini API is utilized for structured chart generation.
+- **AI/LLM Engine**: `Ollama` running `phi3` locally for secure, on-premise inference. Chart extraction also runs on the local model by default; an external OpenAI backend can be enabled explicitly with `ENABLE_EXTERNAL_CHARTS=true`.
 - **Relational Database**: SQLite handles structured relational data such as user accounts, Role-Based Access Control (RBAC), and persistent chat history.
 
 ## Key Features
@@ -118,11 +118,18 @@ py -m venv .venv
 pip install -r requirements.txt
 ```
 
-**Environment Variables**: Create a `.env` file inside the `backend/` directory:
+**Environment Variables**: copy `backend/.env.example` to `backend/.env`. Everything is optional for local development; the most relevant settings are:
 ```env
-# Required for autonomous chart payload extraction
-GEMINI_API_KEY=your_gemini_api_key_here
+APP_ENV=development              # "production" enforces non-default passwords and explicit CORS origins
+MASTER_PASSWORD=change-me        # first-start password for the master account
+ADMIN_PASSWORD=change-me         # first-start password for the admin account
+OLLAMA_BASE_URL=http://localhost:11434
+LLM_MODEL=phi3:3.8b-instruct     # or my-real-estate-bot built from the Modelfile
+# Optional: send answer text to OpenAI for chart extraction (off by default)
+ENABLE_EXTERNAL_CHARTS=false
+OPENAI_API_KEY=
 ```
+With Docker Compose, put the same variables in a `.env` file next to `docker-compose.yml`; the backend reaches Ollama and Qdrant by service name automatically.
 
 **Run the Backend Server**:
 ```powershell
@@ -152,17 +159,20 @@ streamlit run streamlit_app.py
 
 ## 🔐 Administrative Credentials
 
-The application seeds default high-privileged accounts upon initial database generation. Do not use these in an outward-facing production instance.
-- **Master Account**: `master` / `master123`
-- **System Admin**: `admin` / `admin123`
-- **Admin Docs Password**: `Docs123` (Used to unlock the Admin Docs portal)
+The application seeds two high-privileged accounts on first start, using `MASTER_PASSWORD` and `ADMIN_PASSWORD`.
+In development, if those are unset, it falls back to `master` / `master123` and `admin` / `admin123` and prints a warning.
+With `APP_ENV=production` the backend refuses to start until both are set to non-default values.
+
+The Admin Docs page no longer has a separate password: access is controlled by the user's role (admin/master), enforced by the backend.
 
 ## 🔐 Security Features
 
-* 🔒 Password hashing (bcrypt)
-* 🔑 Token-based authentication
-* 🧾 Role-Based Access Control (RBAC)
-* 📂 Document-level access restriction
+* 🔒 Password hashing (bcrypt), timing-safe login
+* 🔑 Token-based authentication with server-side logout and expired-token cleanup
+* 🚫 Login lockout after repeated failures (per username)
+* 🧾 Role-Based Access Control (Casbin) on every API route
+* 📂 Document-level access restriction, also enforced for single-document scope and chat sessions
+* 🧯 HTML escaping of document excerpts and generated summaries in the UI
 * 📊 Audit logging & RBAC metrics
 
 ---
@@ -174,7 +184,10 @@ The application seeds default high-privileged accounts upon initial database gen
 * Secure login & session management
 * Chat with document-based AI assistant
 * Persistent chat history
-* View supporting evidence & confidence
+* View supporting evidence (file, page and clause) & confidence
+* Rate answers 👍 / 👎 (shown on the metrics dashboard)
+* Export a conversation with its sources as Markdown
+* Regenerate the last answer
 * Pin, rename, delete chat sessions
 
 ### 🛠 Admin Features
@@ -188,11 +201,18 @@ The application seeds default high-privileged accounts upon initial database gen
 
 ## 📄 Document Processing Pipeline
 
-* Upload document (PDF, images, etc.)
-* OCR-based text extraction (if needed)
-* Text cleaning & chunking
+* Upload document (PDF, DOCX, TXT, images; max 50 MB)
+* Page-by-page text extraction (pypdf), with Docling OCR / layout parsing for scanned files
+* Clause-aware chunking: chunks are split at clause and heading boundaries and keep their page number and clause id
 * Embedding generation
 * Storage in **Qdrant vector database**
+
+### Retrieval
+* Dense search in Qdrant, restricted to the documents the user may read
+* Hybrid fusion: BM25 over the candidate pool, merged with the dense ranking (RRF), so exact clause numbers, RM amounts and names are not missed
+* Cross-encoder reranking (BGE-reranker)
+* Corrective step: if the first retrieval is judged not answerable, the query is rewritten once into contract wording and retrieved again before refusing
+* Thresholds are configurable through environment variables (see `backend/.env.example`)
 
 ---
 
@@ -226,11 +246,20 @@ The application seeds default high-privileged accounts upon initial database gen
 
 ## 🚀 Future Improvements
 
-* Better document parsing (layout-aware models)
-* Optimized chunking and retrieval strategies
-* Support for structured data (tables, forms)
-* Improved reranking and confidence scoring
-* Full offline mode for all auxiliary features
+* Support for structured data (tables, forms) beyond Docling's Markdown export
+* Calibrate retrieval thresholds against the evaluation dataset
+* Faithfulness metric (NLI / RAGAS-style) to replace the lexical grounding score
+* Split `crag_service.py` into classifier, rewriter, retriever and answerability modules
+* Suggested follow-up questions
+
+## 🧪 Running the tests
+
+```bash
+cd backend
+pip install -r requirements-dev.txt
+python -m pytest -q
+```
+The suite mocks the LLM, embeddings, reranker and Qdrant, so it runs without models or a GPU. It also runs on every push via GitHub Actions.
 
 ---
 

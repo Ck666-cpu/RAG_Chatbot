@@ -52,6 +52,21 @@ class VectorService:
 
     # core setup
     def _ensure_collection(self) -> None:
+        if self.client.collection_exists(self.collection_name):
+            try:
+                info = self.client.get_collection(self.collection_name)
+                vectors = info.config.params.vectors
+                existing = getattr(vectors, "size", None)
+                if existing and existing != self.vector_size:
+                    raise RuntimeError(
+                        f"Qdrant collection '{self.collection_name}' stores {existing}-dim vectors but "
+                        f"EMBEDDING_MODEL '{settings.EMBEDDING_MODEL}' produces {self.vector_size}-dim vectors. "
+                        "Set COLLECTION_NAME to a new name (or clear the collection) and re-ingest documents."
+                    )
+            except RuntimeError:
+                raise
+            except Exception as e:
+                print(f" [VectorStore] Could not verify collection vector size: {e}")
         if not self.client.collection_exists(self.collection_name):
             print(f" [VectorStore] Collection '{self.collection_name}' not found. Creating it...")
             self.client.create_collection(

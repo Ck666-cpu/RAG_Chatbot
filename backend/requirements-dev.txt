@@ -1,2 +1,19 @@
+# Lightweight set for running the test suite (CI and local).
+# Heavy runtime deps (torch, sentence-transformers, docling) are not needed:
+# the tests mock the embedding model, reranker, LLM and Qdrant.
 pytest
 httpx
+fastapi>=0.110
+uvicorn>=0.27
+pydantic>=2.5
+python-multipart
+requests>=2.31
+email-validator>=2.0
+bcrypt>=4.0
+casbin>=1.35.0
+python-dotenv>=1.0
+openai>=1.0
+qdrant-client>=1.9
+llama-index-core
+llama-index-llms-ollama
+llama-index-vector-stores-qdrant

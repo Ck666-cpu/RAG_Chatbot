@@ -26,15 +26,29 @@ services:
       - qdrant
       - ollama
     environment:
+      APP_ENV: ${APP_ENV:-development}
       SQLITE_PATH: /app/data/app.db
-      TOKEN_TTL_MINUTES: 720
-      CORS_ALLOW_ORIGINS: http://localhost,http://127.0.0.1,http://localhost:80
+      TOKEN_TTL_MINUTES: ${TOKEN_TTL_MINUTES:-720}
+      CORS_ALLOW_ORIGINS: ${CORS_ALLOW_ORIGINS:-http://localhost,http://127.0.0.1,http://localhost:80}
       QDRANT_URL: http://qdrant:6333
-      OPENAI_API_KEY: ${OPENAI_API_KEY}
+      # the backend reaches Ollama by its service name inside the compose network
+      OLLAMA_BASE_URL: http://ollama:11434
+      LLM_MODEL: ${LLM_MODEL:-phi3:3.8b-instruct}
+      MASTER_PASSWORD: ${MASTER_PASSWORD:-}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
+      # external chart extraction is opt-in because it sends answer text to OpenAI
+      ENABLE_EXTERNAL_CHARTS: ${ENABLE_EXTERNAL_CHARTS:-false}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
     volumes:
       - backend_data:/app/data
     ports:
       - "8000:8000"
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:8000/health"]
+      interval: 30s
+      timeout: 5s
+      start_period: 120s
+      retries: 3
     restart: unless-stopped
 
   frontend:

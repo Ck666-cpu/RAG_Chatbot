@@ -51,3 +51,33 @@ class ChatViewModel:
     def query_stream(self, question: str, session_id: Optional[int], file_filter: Optional[str] = None):
         payload = {"question": question, "session_id": session_id, "file_filter": file_filter}
         return self.api.post_stream("/crag/query_stream", payload)
+
+    def send_feedback(self, message_id: int, rating: int, comment: Optional[str] = None) -> bool:
+        """Rate an assistant answer: 1 = helpful, -1 = not helpful."""
+        self.api.post(f"/chat/messages/{message_id}/feedback", {"rating": rating, "comment": comment})
+        return True
+
+    @staticmethod
+    def export_markdown(title: str, messages: List[ChatMessage]) -> str:
+        """Render a conversation, with its sources, as a Markdown document."""
+        lines = [f"# {title or 'Chat export'}", ""]
+        for m in messages:
+            who = "You" if m.role == "user" else "Assistant"
+            ts = f" _{m.timestamp}_" if m.timestamp else ""
+            lines.append(f"### {who}{ts}")
+            lines.append("")
+            lines.append(m.content or "")
+            lines.append("")
+            if m.role == "assistant" and m.evidence:
+                lines.append("**Sources**")
+                lines.append("")
+                for ev in m.evidence:
+                    loc = f"page {ev.page_label}" if ev.page_label and ev.page_label != "doc" else ""
+                    if ev.clause:
+                        loc = (loc + ", " if loc else "") + f"clause {ev.clause}"
+                    lines.append(f"- {ev.file_name}" + (f" ({loc})" if loc else ""))
+                    excerpt = (ev.excerpt or "").strip().replace("\n", " ")
+                    if excerpt:
+                        lines.append(f"  > {excerpt[:300]}")
+                lines.append("")
+        return "\n".join(lines)
