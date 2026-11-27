@@ -3,6 +3,7 @@ import os
 
 from app.db.sqlite import db
 from app.core.security import hash_password
+from app.core.config import settings
 
 DEFAULT_DOCS = [
     (
@@ -28,8 +29,22 @@ def _user_exists(conn, username: str) -> bool:
 
 
 def seed_defaults() -> None:
-    master_pwd = os.getenv("MASTER_PASSWORD", "master123")
-    admin_pwd = os.getenv("ADMIN_PASSWORD", "admin123")
+    master_pwd = os.getenv("MASTER_PASSWORD")
+    admin_pwd = os.getenv("ADMIN_PASSWORD")
+
+    if settings.is_production:
+        weak = {None, "", "master123", "admin123"}
+        if master_pwd in weak or admin_pwd in weak:
+            raise RuntimeError(
+                "APP_ENV=production requires MASTER_PASSWORD and ADMIN_PASSWORD to be set "
+                "to non-default values before the first start."
+            )
+    else:
+        if not master_pwd or not admin_pwd:
+            print(" [Seed] WARNING: using default development passwords for master/admin. "
+                  "Set MASTER_PASSWORD and ADMIN_PASSWORD for any shared deployment.")
+        master_pwd = master_pwd or "master123"
+        admin_pwd = admin_pwd or "admin123"
 
     with db() as conn:
         if not _user_exists(conn, "master"):

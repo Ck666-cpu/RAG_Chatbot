@@ -80,8 +80,19 @@ class TestQueryClassification:
     def test_classifies_general_question(self):
         service, mock_llm, _ = build_service()
         mock_llm.complete.return_value.text = "GENERAL"
-        result = service._classify_input("Tell me a joke")
+        # off-domain world questions are routed to GENERAL by rule, without retrieval
+        result = service._classify_input("What is the capital of France?")
         assert result == "GENERAL"
+
+    def test_i_am_looking_for_is_not_a_session_intro(self):
+        service, mock_llm, _ = build_service()
+        mock_llm.complete.return_value.text = "DOMAIN"
+        assert service._classify_input("I am looking for the security deposit clause") == "DOMAIN"
+
+    def test_greeting_with_extra_words(self):
+        service, mock_llm, _ = build_service()
+        assert service._classify_input("Hello there!") == "GREETING"
+        assert service._static_greeting_reply("thank you so much") == "You're welcome."
 
     def test_classifies_dependent_followup(self):
         service, mock_llm, _ = build_service()
@@ -101,7 +112,9 @@ class TestBuildRagPlan:
         plan = service.build_rag_plan("Hi!", history=[])
         assert plan["intent"] == "GREETING"
         assert plan["sources"] == []
-        assert "prompt" in plan
+        # greetings are answered directly, without an LLM prompt
+        assert plan["direct_answer"]
+        assert "prompt" not in plan
 
     def test_general_question_returns_general_plan(self):
         service, mock_llm, _ = build_service()
@@ -211,6 +224,7 @@ class TestChartService:
              patch("app.services.chart_service.OPENAI_AVAILABLE", True):
 
             mock_settings.OPENAI_API_KEY = "fake-key"
+            mock_settings.ENABLE_EXTERNAL_CHARTS = True
             mock_client = MagicMock()
             mock_openai_cls.return_value = mock_client
             mock_client.chat.completions.create.return_value.choices[0].message.content = fake_json
@@ -220,7 +234,7 @@ class TestChartService:
             svc.enabled = True  # Force enabled for this test
             svc.client = mock_client
 
-            result = svc.extract_chart_data("Some text with numbers", "visualize this as a bar chart")
+            result = svc.extract_chart_data("January rent was RM100 and February rent was RM200.", "visualize this as a bar chart")
             assert result is not None
             assert isinstance(result, dict)
             assert "data" in result
@@ -253,10 +267,9 @@ class TestFollowupResolution:
 
     def test_build_rag_plan_assesses_with_resolved_query(self):
         service, mock_llm, _ = build_service()
-        mock_llm.complete.side_effect = [
-            MagicMock(text="DEPENDENT"),
-            MagicMock(text="What is the booking fee in the tenancy agreement?"),
-        ]
+        # "elaborate more" is classified DEPENDENT by rule, so the only LLM call is the
+        # rewrite. When the model cannot resolve it (NONE), session memory is used.
+        mock_llm.complete.side_effect = [MagicMock(text="NONE")]
 
         fake_nodes = [make_fake_node("The booking fee is part of the upfront payment terms.", score=5.0)]
         mock_retriever = MagicMock()

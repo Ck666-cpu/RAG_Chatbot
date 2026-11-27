@@ -9,7 +9,7 @@ from datetime import datetime
 from difflib import SequenceMatcher
 
 from llama_index.llms.ollama import Ollama
-from llama_index.core import Settings as LlamaSettings, get_response_synthesizer, PromptTemplate
+from llama_index.core import Settings as LlamaSettings, PromptTemplate
 from llama_index.core.retrievers import VectorIndexRetriever
 from llama_index.core.postprocessor import SentenceTransformerRerank
 
@@ -20,7 +20,7 @@ from app.db.sqlite import db
 
 
 class CRAGService:
-    ADMIN_UPDATE_MESSAGE = "No relevant infomation found!! Please contact admin to update documents database."
+    ADMIN_UPDATE_MESSAGE = "No relevant information found. Please contact admin to update documents database."
     KL_SCOPE_MESSAGE = "This chatbot is limited to Kuala Lumpur real estate scope for this FYP."
     DIRECT_ANSWER_CONFIDENCE = 1.0
 
@@ -79,10 +79,11 @@ class CRAGService:
 
         self.llm = Ollama(
             model=settings.LLM_MODEL,
+            base_url=settings.OLLAMA_BASE_URL,
             request_timeout=300.0,
             temperature=0.1,
             additional_kwargs={
-                "num_ctx": 4096,
+                "num_ctx": settings.LLM_NUM_CTX,
                 "num_predict": 1000,
                 "stop": [
                     "<|end|>",
@@ -96,7 +97,7 @@ class CRAGService:
 
         self.vector_service = VectorService()
         self.index = self.vector_service.get_index()
-        self.reranker = SentenceTransformerRerank(model=settings.RERANKER_MODEL, top_n=5)
+        self.reranker = SentenceTransformerRerank(model=settings.RERANKER_MODEL, top_n=settings.RERANK_TOP_N)
         self.chart_service = ChartService()
 
         self.classify_prompt = PromptTemplate(
@@ -157,6 +158,17 @@ class CRAGService:
             "<|assistant|>\n"
         )
         self.qa_prompt = PromptTemplate(self.qa_prompt_tmpl)
+
+        self.corrective_rewrite_prompt = PromptTemplate(
+            "A search over Kuala Lumpur real estate documents (tenancy agreements, sale and purchase "
+            "agreements, policies) found nothing relevant for the question below.\n"
+            "Rewrite it ONCE as a better search query: expand abbreviations, use the formal legal "
+            "wording a contract would use (e.g. 'deposit' -> 'security deposit', 'kick out' -> "
+            "'termination', 'fix' -> 'repair and maintenance'), and keep every name, amount and date.\n"
+            "Do NOT answer the question. Output ONLY the rewritten query on one line.\n\n"
+            "Question: {query_str}\n"
+            "Rewritten query:"
+        )
 
     # public api
     def generate_response(
@@ -279,6 +291,11 @@ class CRAGService:
 
         print(f" [CRAG] (plan) Intent: {intent} | Query: '{q}' | Task: {task}")
 
+        # SECURITY (defence in depth; routes also check): never scope to a document
+        # the caller is not allowed to read.
+        if file_filter and accessible_files is not None and file_filter not in accessible_files:
+            return self._direct_plan("DOMAIN", self.ADMIN_UPDATE_MESSAGE, confidence=0.0)
+
         if intent == "GREETING":
             return {
                 "intent": "GREETING",
@@ -369,6 +386,20 @@ class CRAGService:
             file_filter=file_filter,
         )
 
+        if (
+            not assessment["answerable"]
+            and not assessment.get("scope_blocked")
+            and self._should_attempt_corrective_retry(resolved_query, resolved_task, file_filter, accessible_files)
+        ):
+            retry = self._corrective_retry(
+                resolved_query,
+                resolved_task,
+                file_filter=file_filter,
+                accessible_files=accessible_files,
+            )
+            if retry is not None:
+                ctx, assessment = retry
+
         if not assessment["answerable"]:
             message = self.KL_SCOPE_MESSAGE if assessment.get("scope_blocked") else self.ADMIN_UPDATE_MESSAGE
             return self._direct_plan(
@@ -406,35 +437,163 @@ class CRAGService:
             ),
         }
 
+    # corrective step (the "C" in CRAG)
+    def _should_attempt_corrective_retry(
+        self,
+        query: str,
+        task_type: str,
+        file_filter: Optional[str],
+        accessible_files: Optional[List[str]],
+    ) -> bool:
+        if not settings.CORRECTIVE_RETRY:
+            return False
+        if accessible_files is not None and len(accessible_files) == 0:
+            return False
+        if task_type == "general_world":
+            return False
+        return bool(file_filter) or self._looks_domain_related(query)
+
+    def _corrective_retry(
+        self,
+        query: str,
+        task_type: str,
+        file_filter: Optional[str] = None,
+        accessible_files: Optional[List[str]] = None,
+    ) -> Optional[tuple]:
+        """
+        When the first retrieval is judged not answerable, rewrite the query once
+        into document-style wording and retrieve again, instead of refusing
+        immediately. Returns (ctx, assessment) if the retry is answerable.
+        """
+        try:
+            raw = self.llm.complete(self.corrective_rewrite_prompt.format(query_str=query)).text
+        except Exception as e:
+            print(f" [CRAG] Corrective rewrite failed: {e}")
+            return None
+
+        rewritten = self._clean_rewrite((raw or "").strip().splitlines()[0] if (raw or "").strip() else "", query)
+        rewritten = self._normalize_query(rewritten)
+        if not rewritten or rewritten.lower() == query.lower():
+            return None
+
+        print(f" [CRAG] Corrective retry: {query!r} -> {rewritten!r}")
+        ctx = self._retrieve_context(
+            rewritten,
+            original_query=rewritten,
+            file_filter=file_filter,
+            accessible_files=accessible_files,
+        )
+        assessment = self._assess_answerability(
+            query=rewritten,
+            task_type=task_type,
+            context=ctx.get("context_str", ""),
+            evidence=ctx.get("evidence", []),
+            confidence=float(ctx.get("confidence", 0.0) or 0.0),
+            file_filter=file_filter,
+        )
+        if assessment.get("answerable"):
+            return ctx, assessment
+        return None
+
     # retrieval / rag
     def _retrieve_nodes(
         self,
         search_query: str,
         file_filter: Optional[str] = None,
         accessible_files: Optional[List[str]] = None,
-        similarity_top_k: int = 20,
+        similarity_top_k: Optional[int] = None,
     ) -> List[Any]:
         from llama_index.core.vector_stores import MetadataFilters, ExactMatchFilter
         from llama_index.core.vector_stores.types import FilterOperator, MetadataFilter
 
+        # SECURITY: an explicit empty list means "this user may see no documents".
+        # Never fall through to an unfiltered search over the whole collection.
+        if accessible_files is not None and len(accessible_files) == 0:
+            print(" [CRAG] User has no accessible documents; skipping retrieval.")
+            return []
+        if file_filter and accessible_files is not None and file_filter not in accessible_files:
+            print(f" [CRAG] file_filter {file_filter!r} not in user's accessible files; skipping retrieval.")
+            return []
+
+        top_k = similarity_top_k or settings.RETRIEVAL_TOP_K
+
         filters_list = []
         if file_filter:
             filters_list.append(ExactMatchFilter(key="file_name", value=file_filter))
-        elif accessible_files is not None and len(accessible_files) > 0:
+        elif accessible_files is not None:
             filters_list.append(MetadataFilter(key="file_name", operator=FilterOperator.IN, value=accessible_files))
 
         if filters_list:
             filters = MetadataFilters(filters=filters_list)
-            retriever = VectorIndexRetriever(index=self.index, similarity_top_k=similarity_top_k, filters=filters)
+            retriever = VectorIndexRetriever(index=self.index, similarity_top_k=top_k, filters=filters)
         else:
-            retriever = VectorIndexRetriever(index=self.index, similarity_top_k=similarity_top_k)
+            retriever = VectorIndexRetriever(index=self.index, similarity_top_k=top_k)
 
         nodes = retriever.retrieve(search_query)
         print(f" [CRAG] Retrieved {len(nodes)} nodes | filter={file_filter or 'ALL'} | query={search_query!r}")
 
+        if nodes and settings.HYBRID_SEARCH:
+            nodes = self._hybrid_fuse(search_query, nodes)
+
         if nodes:
             nodes = self.reranker.postprocess_nodes(nodes, query_str=search_query)
         return nodes
+
+    @staticmethod
+    def _bm25_tokens(text: str) -> List[str]:
+        # keep clause numbers ("7.1"), amounts ("rm1,500") and words
+        return re.findall(r"rm\s?[\d,]+(?:\.\d+)?|\d+(?:\.\d+)*|[a-z]{2,}", (text or "").lower())
+
+    def _hybrid_fuse(self, query: str, nodes: List[Any]) -> List[Any]:
+        """
+        Lexical + dense fusion over the dense candidate pool.
+
+        bge-small embeddings are weak on exact tokens such as clause numbers,
+        RM amounts and party names. We score the candidates with BM25 and merge
+        the two rankings with Reciprocal Rank Fusion, so a chunk that contains
+        the exact term is promoted before the cross-encoder reranks the pool.
+        """
+        q_terms = [t for t in self._bm25_tokens(query) if len(t) > 2 or t[:1].isdigit()]
+        if not q_terms or len(nodes) < 2:
+            return nodes
+
+        docs = [self._bm25_tokens(n.get_content()) for n in nodes]
+        n_docs = len(docs)
+        avg_len = (sum(len(d) for d in docs) / n_docs) or 1.0
+        df = Counter()
+        for d in docs:
+            for t in set(d):
+                df[t] += 1
+
+        k1, b = 1.5, 0.75
+        bm25 = []
+        for d in docs:
+            tf = Counter(d)
+            dl = len(d) or 1
+            score = 0.0
+            for t in q_terms:
+                if t not in tf:
+                    continue
+                idf = math.log(1 + (n_docs - df[t] + 0.5) / (df[t] + 0.5))
+                score += idf * (tf[t] * (k1 + 1)) / (tf[t] + k1 * (1 - b + b * dl / avg_len))
+            bm25.append(score)
+
+        if max(bm25) <= 0:
+            return nodes
+
+        k = settings.HYBRID_RRF_K
+        dense_rank = {id(n): r for r, n in enumerate(nodes)}
+        # only chunks that actually contain a query term get a lexical rank
+        lexical_order = sorted((i for i in range(n_docs) if bm25[i] > 0), key=lambda i: bm25[i], reverse=True)
+        lexical_rank = {id(nodes[i]): r for r, i in enumerate(lexical_order)}
+
+        def rrf(n: Any) -> float:
+            score = 1.0 / (k + dense_rank[id(n)])
+            if id(n) in lexical_rank:
+                score += 1.0 / (k + lexical_rank[id(n)])
+            return score
+
+        return sorted(nodes, key=rrf, reverse=True)
 
     def _retrieve_context(
         self,
@@ -454,7 +613,7 @@ class CRAGService:
             best_raw = nodes[0].score if nodes[0].score is not None else -999.0
             best_score = sigmoid(best_raw)
 
-        if not nodes or best_score < 0.42:
+        if not nodes or best_score < settings.MIN_RETRIEVAL_SCORE:
             return {
                 "context_str": "",
                 "sources": [],
@@ -477,17 +636,27 @@ class CRAGService:
                 clean_lines.append(line)
 
             cleaned_text = "\n".join(clean_lines).strip()
-            context_parts.append(cleaned_text[:1100])
+            _page = node.metadata.get("page_label")
+            _clause = node.metadata.get("clause")
+            _header = ""
+            if _page and _page != "doc":
+                _header = f"[Page {_page}" + (f" | Clause {_clause}" if _clause else "") + "]\n"
+            elif _clause:
+                _header = f"[Clause {_clause}]\n"
+            context_parts.append(_header + cleaned_text[:1100])
 
             file_name = node.metadata.get("file_name", "Unknown")
             page_label = node.metadata.get("page_label", "N/A")
+            clause = node.metadata.get("clause") or ""
             raw_node_score = node.score if node.score is not None else -999.0
             norm_score = sigmoid(raw_node_score)
 
-            source_list.append(f"{file_name} (Page {page_label}) - Score: {norm_score:.2f}")
+            location = f"Page {page_label}" + (f", Clause {clause}" if clause else "")
+            source_list.append(f"{file_name} ({location}) - Score: {norm_score:.2f}")
             evidence_list.append({
                 "file_name": file_name,
                 "page_label": page_label,
+                "clause": clause or None,
                 "score": round(norm_score, 4),
                 "excerpt": cleaned_text[:600],
             })
@@ -506,7 +675,7 @@ class CRAGService:
         if original_query and file_filter and not self._has_relevant_coverage(original_query, context_str, file_filter=file_filter):
             phrase_overlap = self._phrase_overlap_count(original_query, context_str)
             semantic_support = max([float(item.get("score", 0.0) or 0.0) for item in evidence_list], default=0.0)
-            if phrase_overlap < 1 and semantic_support < 0.46:
+            if phrase_overlap < 1 and semantic_support < settings.SCOPED_SEMANTIC_SUPPORT:
                 return {
                     "context_str": "",
                     "sources": [],
@@ -522,107 +691,7 @@ class CRAGService:
             "sources": source_list[:5],
             "evidence": evidence_list[:8],
             "confidence": max(best_score, avg_top),
-            "very_low_confidence": best_score < 0.5,
-        }
-
-    def _run_rag_pipeline(
-        self,
-        search_query: str,
-        original_query: Optional[str] = None,
-        file_filter: Optional[str] = None,
-        accessible_files: Optional[List[str]] = None,
-    ) -> dict:
-        scoped_prompt = self._build_doc_scope_prompt(original_query or search_query, file_filter)
-        if scoped_prompt is not None:
-            try:
-                answer = self._enforce_safe_output(self.llm.complete(scoped_prompt["prompt"]).text.strip())
-            except Exception:
-                answer = self.ADMIN_UPDATE_MESSAGE
-            return {
-                "answer": answer,
-                "sources": scoped_prompt["sources"] if answer != self.ADMIN_UPDATE_MESSAGE else [],
-                "evidence": scoped_prompt["evidence"] if answer != self.ADMIN_UPDATE_MESSAGE else [],
-                "low_confidence": False,
-                "confidence_score": float(scoped_prompt.get("confidence", 0.95)),
-                "bleu_score": 0.0,
-            }
-
-        nodes = self._retrieve_nodes(search_query, file_filter=file_filter, accessible_files=accessible_files)
-
-        nodes = nodes[:4]
-
-        def sigmoid(x: float) -> float:
-            return 1 / (1 + math.exp(-x))
-
-        if not nodes:
-            return {
-                "answer": self.ADMIN_UPDATE_MESSAGE,
-                "sources": [],
-                "evidence": [],
-                "low_confidence": True,
-                "confidence_score": 0.0,
-                "bleu_score": 0.0,
-            }
-
-        best_raw = nodes[0].score if nodes[0].score is not None else -999.0
-        best_score = sigmoid(best_raw)
-
-        if best_score < 0.62:
-            return {
-                "answer": self.ADMIN_UPDATE_MESSAGE,
-                "sources": [],
-                "evidence": [],
-                "low_confidence": True,
-                "confidence_score": best_score,
-                "bleu_score": 0.0,
-            }
-
-        context_str = self._build_context_from_nodes(nodes)
-
-        if not self._has_relevant_coverage(original_query or search_query, context_str, file_filter=file_filter):
-            return {
-                "answer": self.ADMIN_UPDATE_MESSAGE,
-                "sources": [],
-                "evidence": [],
-                "low_confidence": True,
-                "confidence_score": best_score,
-                "bleu_score": 0.0,
-            }
-
-        synthesizer = get_response_synthesizer(
-            text_qa_template=self.qa_prompt,
-            response_mode="compact",
-        )
-        response_obj = synthesizer.synthesize(search_query, nodes=nodes)
-        answer = self._enforce_safe_output(str(response_obj))
-
-        source_list = []
-        evidence = []
-
-        for node in response_obj.source_nodes:
-            file_name = node.metadata.get("file_name", "Unknown")
-            page_label = node.metadata.get("page_label", "N/A")
-            raw_node_score = node.score if node.score is not None else -999.0
-            norm_score = sigmoid(raw_node_score)
-            excerpt = node.get_content().strip()
-
-            source_list.append(f"{file_name} (Page {page_label}) - Score: {norm_score:.2f}")
-            evidence.append({
-                "file_name": file_name,
-                "page_label": page_label,
-                "score": round(norm_score, 4),
-                "excerpt": excerpt,
-            })
-
-        bleu_score = self._compute_grounding_score(answer, evidence, original_query or search_query) if answer != self.ADMIN_UPDATE_MESSAGE else 0.0
-
-        return {
-            "answer": answer,
-            "sources": source_list[:3],
-            "evidence": evidence[:5],
-            "low_confidence": best_score < 0.5,
-            "confidence_score": best_score,
-            "bleu_score": bleu_score,
+            "very_low_confidence": best_score < settings.LOW_CONFIDENCE_SCORE,
         }
 
     # helpers
@@ -939,9 +1008,14 @@ class CRAGService:
         }
         if simple in greetings:
             return "GREETING"
+        words = simple.split()
+        if 0 < len(words) <= 4 and not self._looks_domain_related(simple):
+            if any(simple == g or simple.startswith(g + " ") for g in greetings):
+                return "GREETING"
 
-        session_patterns = ["my name is", "call me", "i am ", "i'm "]
-        if any(p in q for p in session_patterns):
+        # only treat it as SESSION when the user is actually introducing themselves;
+        # "I am looking for the deposit clause" is a domain question, not a name.
+        if self.extract_user_name(q) and not self._looks_domain_related(q):
             return "SESSION"
 
         if self._is_scope_help_query(q):
@@ -1053,7 +1127,13 @@ class CRAGService:
 
     def _static_greeting_reply(self, query: str) -> str:
         normalized = (query or "").lower().strip().strip("!.? ")
-        return self.STATIC_GREETINGS.get(normalized, "Hello! I’m your Kuala Lumpur Real Estate Assistant.")
+        if normalized in self.STATIC_GREETINGS:
+            return self.STATIC_GREETINGS[normalized]
+        # longest prefix first so "thank you so much" matches "thank you", not "thanks"
+        for key in sorted(self.STATIC_GREETINGS, key=len, reverse=True):
+            if normalized.startswith(key + " "):
+                return self.STATIC_GREETINGS[key]
+        return "Hello! I’m your Kuala Lumpur Real Estate Assistant."
 
     def _safe_session_acknowledgement(self, query: str, user_name: str = "") -> str:
         display_name = user_name.strip()
@@ -1070,7 +1150,32 @@ class CRAGService:
             return f"Got it, {extracted_name}."
         return "Got it."
 
+    _NOT_A_NAME = {
+        "looking", "trying", "asking", "wondering", "interested", "planning", "going", "not",
+        "a", "an", "the", "here", "new", "renting", "buying", "selling", "staying", "moving",
+        "confused", "sure", "tenant", "landlord", "agent", "owner", "buyer", "seller", "staff",
+        "admin", "fine", "good", "ok", "okay", "back", "done", "ready", "able", "also", "still",
+        "currently", "just", "very", "so", "in", "at", "from", "with", "living", "working",
+    }
+
+    @classmethod
+    def extract_user_name(cls, text: str) -> Optional[str]:
+        """Rule-based name extraction used for session memory (no LLM call)."""
+        t = (text or "").strip()
+        for pattern in (r"\bmy name is\s+([A-Za-z][\w\-]{1,30})\b", r"\bcall me\s+([A-Za-z][\w\-]{1,30})\b"):
+            m = re.search(pattern, t, flags=re.IGNORECASE)
+            if m and m.group(1).lower() not in cls._NOT_A_NAME:
+                return m.group(1).capitalize()
+        # "I am X" / "I'm X" only counts for short introductions like "Hi, I'm Aina"
+        m = re.search(r"\b(?:i am|i'm|im)\s+([A-Za-z][\w\-]{1,30})[\s.!]*$", t, flags=re.IGNORECASE)
+        if m and len(t.split()) <= 5 and m.group(1).lower() not in cls._NOT_A_NAME:
+            return m.group(1).capitalize()
+        return None
+
     def _extract_name(self, query: str) -> str:
+        rule_based = self.extract_user_name(query)
+        if rule_based:
+            return rule_based
         try:
             extracted_name = self.llm.complete(self.session_prompt.format(query_str=query)).text.strip()
             extracted_name = re.sub(r"[^\w\s]", "", extracted_name)
@@ -1464,63 +1569,77 @@ class CRAGService:
         with db() as conn:
             conn.execute("DELETE FROM doc_texts WHERE file_name=?", (file_name,))
 
-    def _run_docling_ocr(self, path: str) -> str:
-        """Fallback method to extract text and tables as Markdown using Docling."""
+    def _run_docling_pages(self, path: str) -> List[tuple]:
+        """Extract text and tables as Markdown using Docling, one entry per page when possible."""
         print(f" [Docling] Starting OCR and layout parsing for: {path}")
         try:
             from docling.document_converter import DocumentConverter
 
-            converter = DocumentConverter()
-            result = converter.convert(path)
+            result = DocumentConverter().convert(path)
+            document = result.document
 
-            markdown_text = result.document.export_to_markdown()
+            pages: List[tuple] = []
+            page_numbers = sorted((getattr(document, "pages", None) or {}).keys())
+            for page_no in page_numbers:
+                try:
+                    md = document.export_to_markdown(page_no=page_no)
+                except TypeError:
+                    pages = []
+                    break  # older docling without per-page export
+                if md and md.strip():
+                    pages.append((str(page_no), md))
 
-            if markdown_text:
-                print(" [Docling] Successfully extracted Markdown.")
-                return markdown_text
+            if not pages:
+                markdown_text = document.export_to_markdown()
+                if markdown_text and markdown_text.strip():
+                    pages = [("doc", markdown_text)]
 
-            print(" [Docling] Extracted text was empty.")
-            return ""
+            if pages:
+                print(f" [Docling] Extracted Markdown from {len(pages)} page(s).")
+            else:
+                print(" [Docling] Extracted text was empty.")
+            return pages
 
         except ImportError:
             print(" [Docling Error] docling is not installed. Please run `pip install docling`.")
-            return ""
+            return []
         except Exception as e:
             print(f" [Docling Error] Processing failed: {e}")
-            return ""
+            return []
 
-    def _extract_text_from_file(self, path: str) -> str:
+    def _run_docling_ocr(self, path: str) -> str:
+        return "\n\n".join(text for _, text in self._run_docling_pages(path))
+
+    def _extract_pages_from_file(self, path: str) -> List[tuple]:
+        """Returns [(page_label, text), ...] so chunks keep real page numbers."""
         ext = os.path.splitext(path)[1].lower()
 
         if ext in [".png", ".jpg", ".jpeg", ".tiff", ".tif"]:
-            return self._run_docling_ocr(path)
+            return self._run_docling_pages(path)
 
         if ext == ".pdf":
             try:
                 from pypdf import PdfReader  # type: ignore
 
                 reader = PdfReader(path)
-                parts = []
-                for page in reader.pages:
-                    parts.append(page.extract_text() or "")
+                pages = [(str(i), page.extract_text() or "") for i, page in enumerate(reader.pages, start=1)]
+                total = sum(len(t.strip()) for _, t in pages)
 
-                extracted_text = "\n".join(parts).strip()
-
-                if len(extracted_text) > 150:
-                    return extracted_text
+                if total > 150:
+                    return pages
 
                 print(" [Extraction] Scanned PDF detected (low text count). Falling back to Docling...")
 
             except Exception as e:
                 print(f" [Extraction Error] PyPDF failed: {e}. Falling back to Docling...")
 
-            return self._run_docling_ocr(path)
+            return self._run_docling_pages(path)
 
         if ext == ".docx":
             try:
                 import docx  # type: ignore
                 d = docx.Document(path)
-                return "\n".join(p.text for p in d.paragraphs)
+                return [("doc", "\n".join(p.text for p in d.paragraphs))]
             except Exception:
                 pass
 
@@ -1528,11 +1647,14 @@ class CRAGService:
             with open(path, "rb") as f:
                 raw = f.read()
             try:
-                return raw.decode("utf-8", errors="ignore")
+                return [("doc", raw.decode("utf-8", errors="ignore"))]
             except Exception:
-                return raw.decode("latin-1", errors="ignore")
+                return [("doc", raw.decode("latin-1", errors="ignore"))]
         except Exception:
-            return ""
+            return []
+
+    def _extract_text_from_file(self, path: str) -> str:
+        return "\n".join(text for _, text in self._extract_pages_from_file(path)).strip()
 
     def _safe_filename(self, filename: str) -> str:
         base = os.path.basename(filename or "uploaded_file")
@@ -1551,9 +1673,10 @@ class CRAGService:
         try:
             print(f" [CRAG] Ingesting temp file: {tmp_path}")
 
-            full_text = self._extract_text_from_file(tmp_path)
+            pages = self._extract_pages_from_file(tmp_path)
+            full_text = "\n".join(text for _, text in pages).strip()
             self._save_doc_text(filename, full_text)
-            result = self.vector_service.ingest_text(full_text, filename)
+            result = self.vector_service.ingest_pages(pages, filename)
 
             return result
         finally:

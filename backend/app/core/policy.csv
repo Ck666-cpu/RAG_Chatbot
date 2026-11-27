@@ -59,3 +59,14 @@ p, staff, /crag/query_stream, POST
 p, staff, /crag/visualize, POST
 p, staff, /crag/documents/my, GET
 p, staff, /crag/document_summary, POST
+p, master, /chat/sessions/{session_id}/title, PUT
+p, master, /chat/sessions, DELETE
+p, master, /chat/messages/{message_id}/feedback, POST
+p, admin, /chat/sessions/{session_id}/title, PUT
+p, admin, /chat/sessions, DELETE
+p, admin, /chat/messages/{message_id}/feedback, POST
+p, staff, /chat/sessions/{session_id}/title, PUT
+p, staff, /chat/sessions, DELETE
+p, staff, /chat/messages/{message_id}/feedback, POST
+p, master, /chat/feedback/summary, GET
+p, admin, /chat/feedback/summary, GET

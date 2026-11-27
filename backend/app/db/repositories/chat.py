@@ -67,10 +67,12 @@ class ChatRepository:
         with db() as conn:
             rows = conn.execute(
                 """
-                SELECT role, content, timestamp, sources, confidence, bleu_score, evidence
-                FROM chat_messages
-                WHERE session_id=?
-                ORDER BY id ASC
+                SELECT m.id, m.role, m.content, m.timestamp, m.sources, m.confidence,
+                       m.bleu_score, m.evidence, f.rating AS feedback
+                FROM chat_messages m
+                LEFT JOIN message_feedback f ON f.message_id = m.id
+                WHERE m.session_id=?
+                ORDER BY m.id ASC
                 """,
                 (session_id,),
             ).fetchall()
@@ -97,6 +99,7 @@ class ChatRepository:
 
                 if item.get("bleu_score") is None:
                     item["bleu_score"] = 0.0
+                item["grounding_score"] = item["bleu_score"]
 
                 out.append(item)
 
@@ -142,7 +145,65 @@ class ChatRepository:
             "sources": sources or [],
             "confidence": confidence,
             "bleu_score": bleu_score if bleu_score is not None else 0.0,
+            "grounding_score": bleu_score if bleu_score is not None else 0.0,
             "evidence": evidence or [],
+        }
+
+    # answer feedback
+    def set_feedback(self, message_id: int, username: str, rating: int, comment: str | None = None) -> bool:
+        """Stores a thumbs up/down for an assistant message the user owns."""
+        with db() as conn:
+            row = conn.execute(
+                """
+                SELECT 1 FROM chat_messages m
+                JOIN chat_sessions s ON s.id = m.session_id
+                WHERE m.id=? AND s.username=? AND m.role='assistant'
+                """,
+                (message_id, username),
+            ).fetchone()
+            if not row:
+                return False
+            conn.execute(
+                """
+                INSERT INTO message_feedback (message_id, username, rating, comment, created_at)
+                VALUES (?, ?, ?, ?, ?)
+                ON CONFLICT(message_id) DO UPDATE SET
+                    rating=excluded.rating,
+                    comment=excluded.comment,
+                    created_at=excluded.created_at
+                """,
+                (message_id, username, int(rating), comment, datetime.now().isoformat()),
+            )
+            return True
+
+    def feedback_summary(self) -> dict:
+        with db() as conn:
+            row = conn.execute(
+                """
+                SELECT
+                    COUNT(*) AS total,
+                    COALESCE(SUM(CASE WHEN rating = 1 THEN 1 ELSE 0 END), 0) AS helpful,
+                    COALESCE(SUM(CASE WHEN rating = -1 THEN 1 ELSE 0 END), 0) AS not_helpful
+                FROM message_feedback
+                """
+            ).fetchone()
+            recent = conn.execute(
+                """
+                SELECT f.message_id, f.username, f.rating, f.comment, f.created_at, m.content
+                FROM message_feedback f
+                JOIN chat_messages m ON m.id = f.message_id
+                WHERE f.rating = -1
+                ORDER BY f.created_at DESC
+                LIMIT 20
+                """
+            ).fetchall()
+        total = row["total"] or 0
+        return {
+            "total": total,
+            "helpful": row["helpful"],
+            "not_helpful": row["not_helpful"],
+            "helpful_rate": round(row["helpful"] / total, 4) if total else None,
+            "recent_negative": [dict(r) for r in recent],
         }
 
     def clear_sessions(self, username: str) -> None:

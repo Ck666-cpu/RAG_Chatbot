@@ -6,6 +6,9 @@ from app.core.security import hash_password, verify_password
 from app.models.schemas import UserCreateRequest, UserUpdateRequest, UserPublic
 
 
+_DUMMY_HASH = hash_password("timing-equaliser")
+
+
 class UsersRepository:
     def authenticate(self, username: str, password: str) -> dict | None:
         with db() as conn:
@@ -13,6 +16,9 @@ class UsersRepository:
                 "SELECT * FROM users WHERE username=?", (username,)
             ).fetchone()
             if not row:
+                # spend the same bcrypt time as a real check so response timing
+                # does not reveal which usernames exist
+                verify_password(password, _DUMMY_HASH)
                 return None
             if not verify_password(password, row["password_hash"]):
                 return None

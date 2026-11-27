@@ -29,3 +29,19 @@ class TokensRepository:
                 conn.execute("DELETE FROM auth_tokens WHERE token=?", (token,))
                 return None
             return row["username"]
+
+    def revoke_token(self, token: str) -> None:
+        with db() as conn:
+            conn.execute("DELETE FROM auth_tokens WHERE token=?", (token,))
+
+    def revoke_all_for_user(self, username: str) -> None:
+        with db() as conn:
+            conn.execute("DELETE FROM auth_tokens WHERE username=?", (username,))
+
+    def purge_expired(self) -> int:
+        """Removes expired tokens; called on startup and on each login."""
+        with db() as conn:
+            cur = conn.execute(
+                "DELETE FROM auth_tokens WHERE expires_at < ?", (datetime.utcnow().isoformat(),)
+            )
+            return cur.rowcount or 0

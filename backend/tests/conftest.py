@@ -76,7 +76,37 @@ def _create_tables():
             content TEXT NOT NULL,
             timestamp TEXT,
             sources TEXT,
-            confidence REAL
+            confidence REAL,
+            bleu_score REAL,
+            evidence TEXT
+        );
+        CREATE TABLE IF NOT EXISTS message_feedback (
+            message_id INTEGER PRIMARY KEY,
+            username TEXT NOT NULL,
+            rating INTEGER NOT NULL,
+            comment TEXT,
+            created_at TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS login_attempts (
+            key TEXT PRIMARY KEY,
+            failures INTEGER NOT NULL DEFAULT 0,
+            window_start REAL NOT NULL,
+            locked_until REAL NOT NULL DEFAULT 0
+        );
+        CREATE TABLE IF NOT EXISTS document_access (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            file_name TEXT NOT NULL,
+            username TEXT NOT NULL,
+            UNIQUE(file_name, username)
+        );
+        CREATE TABLE IF NOT EXISTS rbac_access_logs (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            timestamp TEXT NOT NULL,
+            username TEXT NOT NULL,
+            role TEXT NOT NULL,
+            endpoint TEXT NOT NULL,
+            method TEXT NOT NULL,
+            action TEXT NOT NULL
         );
         CREATE TABLE IF NOT EXISTS system_logs (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -117,6 +147,8 @@ def pytest_configure(config):
         "app.db.repositories.chat.db",
         "app.db.repositories.logs.db",
         "app.db.repositories.docs.db",
+        "app.db.repositories.login_attempts.db",
+        "app.db.repositories.rbac.db",
     ]:
         try:
             p = patch(target, new=FakeDB)
@@ -139,12 +171,17 @@ def pytest_unconfigure(config):
 @pytest.fixture(scope="session")
 def app():
     """Returns the FastAPI app with Casbin and CRAGService mocked."""
+    mock_crag = MagicMock()
+
+    def _fake_get_crag_service():
+        # a plain function (not a MagicMock) so FastAPI does not read *args/**kwargs
+        # from the mock's signature as required query parameters
+        return mock_crag
+
     with patch("app.core.security_casbin.enforcer") as mock_enforcer, \
-         patch("app.core.deps.get_crag_service") as mock_get_crag:
+         patch("app.core.deps.get_crag_service", new=_fake_get_crag_service):
 
         mock_enforcer.enforce.return_value = True
-        mock_crag = MagicMock()
-        mock_get_crag.return_value = mock_crag
 
         from app.main import app as fa
         yield fa
