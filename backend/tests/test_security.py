@@ -245,3 +245,34 @@ class TestCasbinRouteTemplates:
         assert not e.enforce("staff", "/crag/documents", "GET")
         assert not e.enforce("staff", "/crag/ingest", "POST")
         assert not e.enforce("admin", "/admin/logs", "GET")
+
+    def test_route_template_strips_mount_prefix(self):
+        from fastapi import APIRouter, FastAPI, Request
+        from app.core.deps import route_template
+
+        router = APIRouter()
+
+        @router.get("/documents/{filename}/access")
+        def _access(filename: str, request: Request):
+            return route_template(request)
+
+        api = FastAPI()
+        api.include_router(router, prefix="/crag")
+        root = FastAPI()
+        root.mount("/api", api)
+        client = TestClient(root)
+        assert client.get("/api/crag/documents/x.pdf/access").json() == "/crag/documents/{filename}/access"
+
+
+def test_demo_account_is_never_locked(app):
+    from app.api.routes import auth as auth_routes
+    from tests.test_security import _make_user
+
+    client = TestClient(app, raise_server_exceptions=False)
+    _make_user("demo_pub", password="demo-public-pass")
+    with patch.object(auth_routes.settings, "DEMO_MODE", True), \
+         patch.object(auth_routes.settings, "DEMO_USERNAME", "demo_pub"):
+        for _ in range(8):
+            assert client.post("/auth/login", json={"username": "demo_pub", "password": "nope"}).status_code == 401
+        r = client.post("/auth/login", json={"username": "demo_pub", "password": "demo-public-pass"})
+    assert r.status_code == 200

@@ -15,6 +15,7 @@ from app.core.deps import get_crag_service
 from app.db.sqlite import init_db_migrations
 from app.db.repositories.logs import LogsRepository
 from app.db.repositories.tokens import TokensRepository
+from app.services.demo import bootstrap_demo, demo_info
 
 logging.basicConfig(level=logging.DEBUG if settings.DEBUG else logging.INFO)
 logger = logging.getLogger("crag")
@@ -26,7 +27,11 @@ async def lifespan(_: FastAPI):
     init_db_migrations()  # idempotent; safe on every start
     seed_defaults()
     TokensRepository().purge_expired()
-    get_crag_service()  # warm the heavy models once
+    service = get_crag_service()  # warm the heavy models once
+    try:
+        bootstrap_demo(service)
+    except Exception as e:  # a failed demo ingest must not take the API down
+        logger.error("Demo bootstrap failed: %s", e)
     yield
 
 
@@ -96,6 +101,12 @@ async def global_exception_handler(request: Request, exc: Exception):
 @app.get("/health", tags=["health"])
 def health() -> dict:
     return {"status": "ok"}
+
+
+@app.get("/demo/info", tags=["health"])
+def get_demo_info() -> dict:
+    """Public: tells the login page whether to show the demo account."""
+    return demo_info()
 
 
 app.include_router(auth.router, prefix="/auth", tags=["auth"])

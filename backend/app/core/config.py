@@ -68,7 +68,24 @@ class Settings(BaseModel):
 
     # database
     QDRANT_URL: str = os.getenv("QDRANT_URL", "http://localhost:6333")
+    # when set, Qdrant runs embedded in the backend process and stores data at this
+    # path (no separate Qdrant server). Used by the single-container showcase.
+    QDRANT_PATH: str = os.getenv("QDRANT_PATH", "")
     COLLECTION_NAME: str = os.getenv("COLLECTION_NAME", "crag_llamaindex")
+
+    # showcase / demo mode: on start, ingest the sample documents from DEMO_DATA_DIR
+    # when the collection is empty, and create a staff account that can read them.
+    DEMO_MODE: bool = _env_bool("DEMO_MODE", False)
+    DEMO_DATA_DIR: str = os.getenv(
+        "DEMO_DATA_DIR", os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(__file__))), "demo_data")
+    )
+    DEMO_USERNAME: str = os.getenv("DEMO_USERNAME", "demo")
+    DEMO_PASSWORD: str = os.getenv("DEMO_PASSWORD", "")
+    # show the demo staff login on the login page (handy for interviewers)
+    DEMO_SHOW_CREDENTIALS: bool = _env_bool("DEMO_SHOW_CREDENTIALS", True)
+
+    # serve the built Angular app from this directory (single-container deployment)
+    STATIC_DIR: str = os.getenv("STATIC_DIR", "")
 
     # external chart extraction (OpenAI). Off unless explicitly enabled, because it
     # sends answer text to a third-party API.

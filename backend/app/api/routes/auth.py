@@ -5,14 +5,20 @@ from app.db.repositories.users import UsersRepository
 from app.db.repositories.tokens import TokensRepository
 from app.db.repositories.login_attempts import LoginAttemptsRepository
 from app.core.deps import get_current_user
+from app.core.config import settings
 
 router = APIRouter()
 
 
 def _attempt_keys(request: Request, username: str) -> list[str]:
-    # Lock per username only. Every login reaches the backend through the Streamlit
-    # server, so an IP-based key would let one person lock out all users.
-    return [f"user:{(username or '').strip().lower()}"]
+    # Lock per username only: behind a proxy every login shares one IP, so an
+    # IP-based key would let one person lock out all users.
+    name = (username or "").strip().lower()
+    # The public demo account's password is shown on the login page; locking it
+    # would only let a visitor block everyone else from the demo.
+    if settings.DEMO_MODE and name == settings.DEMO_USERNAME.lower():
+        return []
+    return [f"user:{name}"]
 
 
 @router.post("/login", response_model=AuthResponse)
@@ -20,7 +26,7 @@ def login(payload: LoginRequest, request: Request) -> AuthResponse:
     attempts = LoginAttemptsRepository()
     keys = _attempt_keys(request, payload.username)
 
-    locked_for = max(attempts.seconds_locked(k) for k in keys)
+    locked_for = max((attempts.seconds_locked(k) for k in keys), default=0)
     if locked_for:
         raise HTTPException(
             status_code=429,

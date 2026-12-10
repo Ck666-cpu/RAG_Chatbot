@@ -33,7 +33,12 @@ class VectorService:
         LlamaSettings.embed_model = HuggingFaceEmbedding(model_name=settings.EMBEDDING_MODEL)
         print(" [VectorStore] Embedding Model Loaded.")
 
-        self.client = QdrantClient(url=settings.QDRANT_URL)
+        if settings.QDRANT_PATH:
+            os.makedirs(settings.QDRANT_PATH, exist_ok=True)
+            print(f" [VectorStore] Using embedded Qdrant at {settings.QDRANT_PATH}")
+            self.client = QdrantClient(path=settings.QDRANT_PATH)
+        else:
+            self.client = QdrantClient(url=settings.QDRANT_URL)
         self.collection_name = settings.COLLECTION_NAME
         # derive the vector size from the model so EMBEDDING_MODEL can be swapped
         # (e.g. BAAI/bge-m3 for Malay/Chinese queries) without code changes.

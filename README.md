@@ -17,6 +17,7 @@ Unlike traditional chatbots, this system:
 
 * Improve retrieval of information from unstructured real estate documents
 * Reduce hallucinated or unsupported answers from LLMs
+* Answer any question about Kuala Lumpur (property, tenancy, neighbourhoods, transport, amenities) — strictly from the uploaded documents
 * Ensure **secure and controlled access** to sensitive data
 * Provide a **local, enterprise-ready AI assistant**
 
@@ -28,7 +29,7 @@ Unlike traditional chatbots, this system:
 
 | Component  | Technology         |
 | ---------- | ------------------ |
-| Frontend   | Streamlit          |
+| Frontend   | Angular 19         |
 | Backend    | FastAPI            |
 | Database   | SQLite             |
 | Vector DB  | Qdrant             |
@@ -38,7 +39,7 @@ Unlike traditional chatbots, this system:
 | Auth       | JWT + Casbin RBAC  |
 
 Our technology stack is partitioned into discrete layers to enhance modularity and maintainability:
-- **Frontend (View)**: Developed using `Streamlit`, offering an interactive, responsive user interface.
+- **Frontend (View)**: an `Angular 19` single-page app (standalone components, signals) in `frontend-angular/`, with token-by-token streaming, cited evidence and admin dashboards. The original Streamlit UI is kept in `frontend/` for reference but is no longer deployed.
 - **Backend (API & Logic)**: Built with `FastAPI`, handling business logic, authentication, and orchestrating the AI pipeline.
 - **Vector Database**: `Qdrant` is used to index and semantically search through real estate documents.
 - **AI/LLM Engine**: `Ollama` running `phi3` locally for secure, on-premise inference. Chart extraction also runs on the local model by default; an external OpenAI backend can be enabled explicitly with `ENABLE_EXTERNAL_CHARTS=true`.
@@ -138,22 +139,13 @@ uvicorn app.main:app --reload --host 0.0.0.0 --port 8000
 > *Note: Initializing the server for the first time will automatically run database migrations and provision the default administrative accounts.*
 
 ### 3. Frontend Setup
-The Streamlit interface must be run in a separate terminal.
+Requires Node.js 20+. Run in a separate terminal:
 ```powershell
-# Navigate to frontend directory
-cd frontend
-
-# Initialize and activate the virtual environment
-py -m venv .venv
-.\.venv\Scripts\Activate.ps1
-
-# Install required dependencies
-pip install -r requirements.txt
-
-# Launch the Application
-streamlit run streamlit_app.py
+cd frontend-angular
+npm install
+npm start
 ```
-> The application will automatically bind to `http://localhost:8501`.
+> Opens on `http://localhost:4200` and proxies `/api` to the backend on port 8000.
 
 ---
 
@@ -265,8 +257,43 @@ The suite mocks the LLM, embeddings, reranker and Qdrant, so it runs without mod
 
 ### 4. Access Application
 
-* Frontend: http://localhost:8501
-* Backend API: http://localhost:8000
+* Frontend: http://localhost:4200 (dev server) or http://localhost (docker compose)
+* Backend API: http://localhost:8000 (docs at `/docs`)
+
+---
+
+## 🌐 Scope
+
+The assistant answers questions about **Kuala Lumpur**: property and tenancy matters, buying costs,
+neighbourhoods, transport, schools, amenities and local services. Answers come **only from the uploaded
+documents** — if no document covers a question, it says so rather than using the model's own knowledge.
+Questions about places outside Kuala Lumpur (e.g. Penang, Johor) are declined before any search runs.
+To cover a new topic, upload a document about it.
+
+---
+
+## 🚀 Live showcase on Hugging Face Spaces
+
+`deploy/huggingface/` packages everything — Ollama with `phi3`, embedded Qdrant, the FastAPI backend and
+the Angular app — into **one Docker container** that runs on a free Hugging Face *CPU basic* Space
+(2 vCPU, 16 GB RAM). On every start it loads the sample KL documents from `backend/demo_data/`
+and creates a public demo staff account, shown on the login page.
+
+1. **Create the Space**: on huggingface.co → *New Space* → SDK **Docker** → *Blank* → hardware **CPU basic (free)**.
+2. **Add secrets** (Space → Settings → *Variables and secrets*): `MASTER_PASSWORD` and `ADMIN_PASSWORD`.
+   The backend refuses to start in production without them. Optionally `DEMO_PASSWORD` (default `kl-demo-2026`).
+3. **Create a token**: huggingface.co → Settings → *Access Tokens* → **Write**.
+4. **Publish** — either:
+   - **GitHub Actions** (nothing to install): in this GitHub repo add the secret `HF_TOKEN` and the variable
+     `HF_SPACE` (e.g. `your-name/kl-assistant`), then *Actions → deploy to Hugging Face Space → Run workflow*; or
+   - **from your machine** (Git Bash on Windows): `HF_TOKEN=hf_xxx ./deploy/huggingface/push_to_space.sh your-name/kl-assistant`
+5. The first build takes about 15–25 minutes (it bakes the models into the image). Then open
+   `https://your-name-kl-assistant.hf.space`.
+
+**What to expect on free hardware:** answers take roughly 20–60 seconds on CPU; the Space sleeps after a period
+without visitors and takes a few minutes to wake; data resets on restart. Open it a few minutes before the
+interview and ask one question to warm it up. For faster answers, switch the Space to a paid CPU/GPU tier,
+or build with a smaller model: `LLM_MODEL` is a Docker build argument (e.g. `qwen2.5:3b-instruct`).
 
 ---
 
@@ -280,8 +307,12 @@ backend/
     db/         # database repositories
     core/       # security & dependencies
 
-frontend/
-  # Streamlit UI
+frontend-angular/
+  src/app/core      # API client (SSE streaming), auth, guards
+  src/app/features  # chat, documents, users, metrics, logs
+frontend/           # legacy Streamlit UI (not deployed)
+deploy/huggingface/ # single-container showcase (Dockerfile, start.sh, push script)
+backend/demo_data/  # sample KL documents loaded in demo mode
 
 nginx/
 scripts/

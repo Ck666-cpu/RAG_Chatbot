@@ -53,14 +53,12 @@ services:
 
   frontend:
     build:
-      context: ./frontend
+      context: ./frontend-angular
     container_name: crag-frontend
     depends_on:
       - backend
-    environment:
-      API_BASE_URL: http://backend:8000
     expose:
-      - "8501"
+      - "80"
     restart: unless-stopped
 
   nginx:

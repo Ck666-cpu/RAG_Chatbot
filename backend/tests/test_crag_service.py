@@ -119,7 +119,7 @@ class TestBuildRagPlan:
     def test_general_question_returns_general_plan(self):
         service, mock_llm, _ = build_service()
         mock_llm.complete.return_value.text = "GENERAL"
-        plan = service.build_rag_plan("What's the weather?", history=[])
+        plan = service.build_rag_plan("What is the capital of France?", history=[])
         assert plan["intent"] == "GENERAL"
 
     def test_domain_question_triggers_rag_retrieval(self):
@@ -289,3 +289,36 @@ class TestFollowupResolution:
         assert plan["intent"] == "DOMAIN"
         assert wrapped_assess.call_args.kwargs["query"] == "what is the booking fee"
         assert plan.get("resolved_query") == "what is the booking fee"
+
+
+class TestKualaLumpurScope:
+    """The scope is any Kuala Lumpur topic, answered from documents only."""
+
+    def test_kl_places_and_topics_are_in_scope(self):
+        service, mock_llm, _ = build_service()
+        mock_llm.complete.return_value.text = "DOMAIN"
+        for q in [
+            "Where is KLCC?",
+            "Which LRT station is nearest to Bangsar South?",
+            "Are there international schools in Mont Kiara?",
+            "How far is Bukit Jalil from KL Sentral?",
+        ]:
+            assert service._looks_domain_related(q), q
+            assert service._detect_task_type(q) != "general_world", q
+
+    def test_places_outside_kl_are_refused_before_retrieval(self):
+        service, mock_llm, _ = build_service()
+        mock_llm.complete.return_value.text = "DOMAIN"
+        with patch("app.services.crag_service.VectorIndexRetriever") as Retriever:
+            plan = service.build_rag_plan("What is the average rent in Penang?", history=[])
+        assert plan["direct_answer"] == service.KL_SCOPE_MESSAGE
+        Retriever.assert_not_called()
+
+    def test_kl_question_without_documents_is_not_answered_from_llm_knowledge(self):
+        service, mock_llm, mock_index = build_service()
+        mock_llm.complete.return_value.text = "DOMAIN"
+        retriever = MagicMock()
+        retriever.retrieve.return_value = []
+        with patch("app.services.crag_service.VectorIndexRetriever", return_value=retriever):
+            plan = service.build_rag_plan("Which LRT station is nearest to Bangsar South?", history=[])
+        assert plan["direct_answer"] == service.ADMIN_UPDATE_MESSAGE

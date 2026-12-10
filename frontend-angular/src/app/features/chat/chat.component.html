@@ -1,0 +1,156 @@
+<div class="chat" [class.sessions-open]="showSessions()">
+  <!-- conversation list -->
+  <aside class="sessions" aria-label="Conversations">
+    <button class="btn primary new" (click)="newChat()" [disabled]="busy()"><app-icon name="plus" /> New chat</button>
+    <div class="list">
+      @for (s of sessions(); track s.id) {
+        <div class="item" [class.on]="s.id === activeId()" (click)="open(s)" (keydown.enter)="open(s)" tabindex="0" role="button">
+          @if (renamingId() === s.id) {
+            <input class="input rename" [(ngModel)]="renameText" (click)="$event.stopPropagation()"
+              (keydown.enter)="saveRename(s)" (keydown.escape)="renamingId.set(null)" (blur)="saveRename(s)" maxlength="120" autofocus />
+          } @else {
+            <span class="t">@if (s.pinned) { <app-icon name="pin" [size]="13" /> } {{ s.title }}</span>
+            <span class="acts">
+              <button class="btn ghost icon sm" (click)="togglePin(s, $event)" [attr.aria-label]="s.pinned ? 'Unpin' : 'Pin'" [title]="s.pinned ? 'Unpin' : 'Pin'"><app-icon name="pin" [size]="14" /></button>
+              <button class="btn ghost icon sm" (click)="startRename(s, $event)" aria-label="Rename" title="Rename"><app-icon name="edit" [size]="14" /></button>
+              <button class="btn ghost icon sm danger" (click)="remove(s, $event)" aria-label="Delete" title="Delete"><app-icon name="trash" [size]="14" /></button>
+            </span>
+          }
+        </div>
+      } @empty {
+        <p class="muted small">No conversations yet.</p>
+      }
+    </div>
+  </aside>
+  <div class="scrim" (click)="showSessions.set(false)"></div>
+
+  <!-- conversation -->
+  <section class="main">
+    <header class="bar">
+      <button class="btn icon ghost history" (click)="showSessions.set(true)" aria-label="Conversations"><app-icon name="chat" /></button>
+      <h1 class="title" [title]="activeTitle()">{{ activeTitle() }}</h1>
+      <div class="tools">
+        <label class="scope" title="Answer from one document only">
+          <app-icon name="docs" [size]="16" />
+          <select [ngModel]="scope()" (ngModelChange)="scope.set($event)" aria-label="Document scope">
+            <option value="">All my documents</option>
+            @for (d of documents(); track d) { <option [value]="d">{{ d }}</option> }
+          </select>
+        </label>
+        <button class="btn sm" (click)="showSummary.set(true)" [disabled]="!documents().length"><app-icon name="summary" [size]="16" /> Summarise</button>
+        <button class="btn sm" (click)="exportMarkdown()" [disabled]="!messages().length"><app-icon name="download" [size]="16" /> Export</button>
+      </div>
+    </header>
+
+    <div class="scroller" #scroller>
+      <div class="thread">
+        @if (loadingMessages()) {
+          <div class="empty"><span class="spinner"></span></div>
+        } @else if (!messages().length) {
+          <div class="welcome">
+            <h2>Ask anything about Kuala Lumpur</h2>
+            <p class="muted">Property and tenancy questions, buying costs, neighbourhoods, transport and amenities — answered from
+              @if (documents().length) { your {{ documents().length }} document{{ documents().length === 1 ? '' : 's' }}, } @else { your documents, } with the page and clause cited.</p>
+            @if (!documents().length) {
+              <div class="alert info">No documents are assigned to you yet. Ask an administrator to give you access.</div>
+            }
+            <div class="sugg">
+              @for (q of suggestions; track q) { <button class="btn" (click)="ask(q)" [disabled]="busy()">{{ q }}</button> }
+            </div>
+          </div>
+        }
+
+        @for (m of messages(); track $index; let i = $index) {
+          @if (m.role === 'user') {
+            <div class="msg user"><div class="bubble">{{ m.content }}</div></div>
+          } @else {
+            <div class="msg bot" [class.refused]="m.refused">
+              <div class="avatar"><app-icon name="pinmap" [size]="16" /></div>
+              <div class="body">
+                @if (m.status && !m.content) {
+                  <div class="status"><span class="spinner"></span> {{ m.status }}</div>
+                }
+                @if (m.content) { <div class="md answer" [innerHTML]="m.content | markdown"></div> }
+                @if (m.streaming && m.content) { <span class="caret" aria-hidden="true"></span> }
+
+                @if (!m.streaming) {
+                  @if (m.refused) {
+                    <div class="tips">
+                      <strong>Try:</strong>
+                      <ul>
+                        <li>using the wording a contract would use (e.g. <em>security deposit</em> instead of <em>deposit money</em>);</li>
+                        <li>choosing a single document from the scope menu above;</li>
+                        @if (closestDocs(m).length) { <li>closest documents found: @for (d of closestDocs(m); track d) { <code>{{ d }}</code> }</li> }
+                      </ul>
+                    </div>
+                  } @else if (m.evidence?.length) {
+                    <div class="meta">
+                      <span class="pill" [class]="level(m.grounding_score)">Grounding {{ (m.grounding_score ?? 0) | number: '1.2-2' }}</span>
+                      <span class="pill" [class]="level(m.confidence)">Confidence {{ ((m.confidence ?? 0) * 100) | number: '1.0-0' }}%</span>
+                      <button class="link" (click)="toggleEvidence(i)" [attr.aria-expanded]="openEvidence().has(i)">
+                        {{ openEvidence().has(i) ? 'Hide' : 'Show' }} {{ m.evidence!.length }} source{{ m.evidence!.length === 1 ? '' : 's' }}
+                      </button>
+                    </div>
+                    @if (openEvidence().has(i)) {
+                      <ol class="evidence">
+                        @for (ev of m.evidence; track $index) {
+                          <li>
+                            <div class="ev-head"><strong>{{ ev.file_name }}</strong>
+                              <span class="muted">{{ location(ev) }}@if (location(ev)) { · }relevance {{ ev.score | number: '1.2-2' }}</span></div>
+                            <blockquote>{{ ev.excerpt }}</blockquote>
+                          </li>
+                        }
+                      </ol>
+                    }
+                  }
+
+                  @if (m.chart?.data?.length) {
+                    <div class="chart-box">
+                      <app-chart [data]="m.chart!.data" [type]="m.chart!.data[0].chart_type" />
+                      @if (m.chart?.summary) { <p class="muted small">{{ m.chart?.summary }}</p> }
+                    </div>
+                  }
+
+                  @if (m.content && !m.status) {
+                    <div class="actions">
+                      @if (m.id) {
+                        <button class="btn ghost icon sm" [class.active]="m.feedback === 1" (click)="rate(i, 1)" aria-label="Helpful" title="Helpful"><app-icon name="up" [size]="15" /></button>
+                        <button class="btn ghost icon sm" [class.active]="m.feedback === -1" (click)="rate(i, -1)" aria-label="Not helpful" title="Not helpful"><app-icon name="down" [size]="15" /></button>
+                      }
+                      @if (!m.refused && !m.chart) {
+                        <button class="btn ghost sm" (click)="chart(i)" [disabled]="chartLoading() === i">
+                          @if (chartLoading() === i) { <span class="spinner"></span> } @else { <app-icon name="chart" [size]="15" /> } Chart
+                        </button>
+                      }
+                      @if (i === lastAssistantIndex() && !busy()) {
+                        <button class="btn ghost sm" (click)="regenerate()"><app-icon name="refresh" [size]="15" /> Regenerate</button>
+                      }
+                    </div>
+                  }
+                }
+              </div>
+            </div>
+          }
+        }
+      </div>
+    </div>
+
+    <form class="composer" (ngSubmit)="send()">
+      @if (scope()) { <div class="scoped">Answering from <strong>{{ scope() }}</strong> only <button type="button" class="link" (click)="scope.set('')">clear</button></div> }
+      <div class="box">
+        <textarea #composer [(ngModel)]="draft" name="draft" rows="1" (keydown)="onKey($event)"
+          placeholder="Ask about a clause, a cost, an area of KL…" aria-label="Your question" maxlength="4000"></textarea>
+        @if (busy()) {
+          <button class="btn stop" type="button" (click)="stop()"><app-icon name="stop" [size]="16" /> Stop</button>
+        } @else {
+          <button class="btn primary icon send" type="submit" [disabled]="!draft.trim()" aria-label="Send"><app-icon name="send" /></button>
+        }
+      </div>
+      <p class="fine">Answers come only from the uploaded documents and may be incomplete. Not legal advice.</p>
+    </form>
+  </section>
+
+  @if (showSummary()) {
+    <app-summary-panel [documents]="documents()" [initial]="scope()" (closed)="showSummary.set(false)" />
+  }
+</div>

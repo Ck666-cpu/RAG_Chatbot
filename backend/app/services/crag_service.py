@@ -21,7 +21,7 @@ from app.db.sqlite import db
 
 class CRAGService:
     ADMIN_UPDATE_MESSAGE = "No relevant information found. Please contact admin to update documents database."
-    KL_SCOPE_MESSAGE = "This chatbot is limited to Kuala Lumpur real estate scope for this FYP."
+    KL_SCOPE_MESSAGE = "This chatbot answers questions about Kuala Lumpur only. Please ask about a place, service or property matter within Kuala Lumpur."
     DIRECT_ANSWER_CONFIDENCE = 1.0
 
     KL_LOCATION_TERMS = {
@@ -62,13 +62,28 @@ class CRAGService:
         "developer", "subsale", "ownership", "transfer"
     }
 
+    # Kuala Lumpur topics beyond real estate. Questions about these are in scope and
+    # answered from the uploaded documents (e.g. neighbourhood or transport guides).
+    KL_TOPIC_TERMS = {
+        "lrt", "mrt", "monorail", "ktm", "komuter", "brt", "rapidkl", "rapid kl", "bus", "train",
+        "station", "transport", "public transport", "commute", "traffic", "highway", "toll",
+        "parking", "airport", "klia", "grab", "taxi", "school", "international school",
+        "university", "college", "hospital", "clinic", "mall", "shopping", "market", "pasar",
+        "park", "lake", "museum", "mosque", "temple", "church", "attraction", "tourist",
+        "food", "restaurant", "hawker", "cafe", "neighbourhood", "neighborhood", "area",
+        "district", "township", "amenities", "facilities", "safety", "crime", "flood",
+        "dbkl", "city hall", "council", "population", "weather", "climate", "cost of living",
+        "utilities", "tnb", "water", "internet", "fibre", "postcode", "zip code",
+        "landmark", "tower", "petronas", "klcc", "merdeka", "golden triangle",
+    }
+
     STATIC_GREETINGS = {
-        "hello": "Hello! I’m your Kuala Lumpur Real Estate Assistant.",
-        "hi": "Hello! I’m your Kuala Lumpur Real Estate Assistant.",
-        "hey": "Hello! I’m your Kuala Lumpur Real Estate Assistant.",
-        "good morning": "Hello! I’m your Kuala Lumpur Real Estate Assistant.",
-        "good afternoon": "Hello! I’m your Kuala Lumpur Real Estate Assistant.",
-        "good evening": "Hello! I’m your Kuala Lumpur Real Estate Assistant.",
+        "hello": "Hello! I’m your Kuala Lumpur Assistant. Ask me about property, tenancy, neighbourhoods, transport or amenities in KL.",
+        "hi": "Hello! I’m your Kuala Lumpur Assistant. Ask me about property, tenancy, neighbourhoods, transport or amenities in KL.",
+        "hey": "Hello! I’m your Kuala Lumpur Assistant. Ask me about property, tenancy, neighbourhoods, transport or amenities in KL.",
+        "good morning": "Hello! I’m your Kuala Lumpur Assistant. Ask me about property, tenancy, neighbourhoods, transport or amenities in KL.",
+        "good afternoon": "Hello! I’m your Kuala Lumpur Assistant. Ask me about property, tenancy, neighbourhoods, transport or amenities in KL.",
+        "good evening": "Hello! I’m your Kuala Lumpur Assistant. Ask me about property, tenancy, neighbourhoods, transport or amenities in KL.",
         "thanks": "You're welcome.",
         "thank you": "You're welcome.",
         "bye": "Goodbye.",
@@ -105,13 +120,14 @@ class CRAGService:
             "1. GREETING: (Hello, Hi, Thanks, Bye)\n"
             "2. SESSION: (User name, preferences)\n"
             "3. GENERAL: (Greeting, chatbot usage, scope questions only)\n"
-            "4. DOMAIN: (Kuala Lumpur real estate, property, tenancy, sale, purchase, rent, title, valuation, agent fee, financing, developer, tax terms)\n"
+            "4. DOMAIN: (anything about Kuala Lumpur: real estate, property, tenancy, rent, valuation, financing, neighbourhoods, transport, schools, hospitals, malls, amenities, landmarks, local services)\n"
             "5. DEPENDENT: (Ambiguous follow-ups)\n\n"
             "Examples:\n"
             "User: 'Hi there' -> GREETING\n"
             "User: 'My name is John' -> SESSION\n"
             "User: 'What can you help with?' -> GENERAL\n"
             "User: 'What is the booking fee?' -> DOMAIN\n"
+            "User: 'Which LRT station is nearest to Bangsar South?' -> DOMAIN\n"
             "User: 'How much is it?' -> DEPENDENT\n\n"
             "User Input: {query_str}\n"
             "Answer ONLY with the Category Name."
@@ -138,7 +154,7 @@ class CRAGService:
 
         self.qa_prompt_tmpl = (
             "<|user|>\n"
-            "ROLE: You are a document-grounded assistant for Kuala Lumpur real estate matters only.\n"
+            "ROLE: You are a document-grounded assistant for Kuala Lumpur matters (property, tenancy, neighbourhoods, transport, amenities, local services).\n"
             "TASK: Answer the user's question using ONLY the Context.\n\n"
             "HARD RULES:\n"
             "1) Use ONLY facts found in Context. No outside knowledge.\n"
@@ -160,8 +176,8 @@ class CRAGService:
         self.qa_prompt = PromptTemplate(self.qa_prompt_tmpl)
 
         self.corrective_rewrite_prompt = PromptTemplate(
-            "A search over Kuala Lumpur real estate documents (tenancy agreements, sale and purchase "
-            "agreements, policies) found nothing relevant for the question below.\n"
+            "A search over Kuala Lumpur documents (tenancy agreements, sale and purchase agreements, "
+            "policies, neighbourhood and transport guides) found nothing relevant for the question below.\n"
             "Rewrite it ONCE as a better search query: expand abbreviations, use the formal legal "
             "wording a contract would use (e.g. 'deposit' -> 'security deposit', 'kick out' -> "
             "'termination', 'fix' -> 'repair and maintenance'), and keep every name, amount and date.\n"
@@ -290,6 +306,10 @@ class CRAGService:
             intent = "DOMAIN"
 
         print(f" [CRAG] (plan) Intent: {intent} | Query: '{q}' | Task: {task}")
+
+        # scope: questions about places outside Kuala Lumpur are refused up front
+        if intent in {"DOMAIN", "DEPENDENT", "GENERAL"} and not file_filter and self._is_out_of_kl_scope(q):
+            return self._direct_plan("DOMAIN", self.KL_SCOPE_MESSAGE, confidence=0.0)
 
         # SECURITY (defence in depth; routes also check): never scope to a document
         # the caller is not allowed to read.
@@ -642,7 +662,7 @@ class CRAGService:
             if _page and _page != "doc":
                 _header = f"[Page {_page}" + (f" | Clause {_clause}" if _clause else "") + "]\n"
             elif _clause:
-                _header = f"[Clause {_clause}]\n"
+                _header = (f"[Clause {_clause}]" if _clause[:1].isdigit() else f"[Section: {_clause}]") + "\n"
             context_parts.append(_header + cleaned_text[:1100])
 
             file_name = node.metadata.get("file_name", "Unknown")
@@ -651,7 +671,8 @@ class CRAGService:
             raw_node_score = node.score if node.score is not None else -999.0
             norm_score = sigmoid(raw_node_score)
 
-            location = f"Page {page_label}" + (f", Clause {clause}" if clause else "")
+            clause_label = (f"Clause {clause}" if clause[:1].isdigit() else f"Section: {clause}") if clause else ""
+            location = f"Page {page_label}" + (f", {clause_label}" if clause_label else "")
             source_list.append(f"{file_name} ({location}) - Score: {norm_score:.2f}")
             evidence_list.append({
                 "file_name": file_name,
@@ -996,7 +1017,17 @@ class CRAGService:
 
     def _looks_domain_related(self, query: str) -> bool:
         q = (query or "").lower()
-        return self._contains_any_term(q, self.DOMAIN_TERMS)
+        if self._contains_any_term(q, self.DOMAIN_TERMS):
+            return True
+        # wider scope: any question about a KL place, or a KL topic asked without
+        # naming a place outside KL
+        if self._is_kl_related_location(q):
+            return True
+        return self._contains_any_term(q, self.KL_TOPIC_TERMS) and not self._is_explicitly_non_kl_location(q)
+
+    def _is_out_of_kl_scope(self, query: str) -> bool:
+        """A question that names a place outside KL and none inside it."""
+        return self._is_explicitly_non_kl_location(query)
 
     def _classify_input(self, query: str) -> str:
         q = (query or "").lower().strip()
@@ -1133,7 +1164,7 @@ class CRAGService:
         for key in sorted(self.STATIC_GREETINGS, key=len, reverse=True):
             if normalized.startswith(key + " "):
                 return self.STATIC_GREETINGS[key]
-        return "Hello! I’m your Kuala Lumpur Real Estate Assistant."
+        return "Hello! I’m your Kuala Lumpur Assistant. Ask me about property, tenancy, neighbourhoods, transport or amenities in KL."
 
     def _safe_session_acknowledgement(self, query: str, user_name: str = "") -> str:
         display_name = user_name.strip()
@@ -1189,7 +1220,8 @@ class CRAGService:
         q = (query or "").lower().strip()
         if self._is_scope_help_query(q):
             return (
-                "I can answer Kuala Lumpur real estate questions based on the uploaded documents. "
+                "I can answer questions about Kuala Lumpur (property and tenancy matters, neighbourhoods, "
+                "transport, amenities and local services) based on the uploaded documents. "
                 f"If the information is not in the database, I will reply exactly: {self.ADMIN_UPDATE_MESSAGE}"
             )
         if q in self.STATIC_GREETINGS:
@@ -1344,7 +1376,9 @@ class CRAGService:
         if self._is_doc_summary_query(q):
             return "doc_summary"
         if re.search(r"\b(where is|location of|capital of|how far|distance to)\b", q) and not file_filter:
-            return "general_world"
+            # locations inside KL are in scope (answered from documents); others are not
+            if not (self._is_kl_related_location(q) or self._contains_any_term(q, self.KL_TOPIC_TERMS)):
+                return "general_world"
         if re.search(r"\b(which file|find document|find file|which document|show me where)\b", q):
             return "search"
         if re.search(r"\b(compare|difference between|vs)\b", q):

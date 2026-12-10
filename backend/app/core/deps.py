@@ -49,6 +49,11 @@ def route_template(request: Request) -> str:
     rebuild the prefix from the concrete request path so both work.
     """
     path = request.url.path
+    # when the API is mounted under a prefix (e.g. /api in app.serve), policies are
+    # still written without it
+    root_path = request.scope.get("root_path") or ""
+    if root_path and path.startswith(root_path):
+        path = path[len(root_path):] or "/"
     route = request.scope.get("route")
     template = getattr(route, "path", None)
     if not template:
