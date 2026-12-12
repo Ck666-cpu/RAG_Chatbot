@@ -1,5 +1,6 @@
 """
-Single-process entry point for the hosted showcase.
+Optional single-process mode: one server for both the API and the website
+(no nginx needed, e.g. for a small VM or a one-container deployment).
 
 Serves the API under /api (the same prefix nginx uses in docker-compose) and
 the built Angular app from STATIC_DIR at /, with index.html as the fallback for

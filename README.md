@@ -257,7 +257,7 @@ The suite mocks the LLM, embeddings, reranker and Qdrant, so it runs without mod
 
 ### 4. Access Application
 
-* Frontend: http://localhost:4200 (dev server) or http://localhost (docker compose)
+* Frontend: http://localhost:4200 (dev server) or http://localhost:8080 (showcase / docker compose with HTTP_PORT=8080)
 * Backend API: http://localhost:8000 (docs at `/docs`)
 
 ---
@@ -272,28 +272,55 @@ To cover a new topic, upload a document about it.
 
 ---
 
-## 🚀 Live showcase on Hugging Face Spaces
+## 🚀 Live showcase from your own PC (free public link)
 
-`deploy/huggingface/` packages everything — Ollama with `phi3`, embedded Qdrant, the FastAPI backend and
-the Angular app — into **one Docker container** that runs on a free Hugging Face *CPU basic* Space
-(2 vCPU, 16 GB RAM). On every start it loads the sample KL documents from `backend/demo_data/`
-and creates a public demo staff account, shown on the login page.
+The whole app runs on your computer with Docker, and a free **Cloudflare quick tunnel** gives it a public
+`https://….trycloudflare.com` address that anyone can open — no hosting account, card or domain needed.
+Only the website goes through the tunnel; the database, Ollama and the API port stay on `localhost`.
 
-1. **Create the Space**: on huggingface.co → *New Space* → SDK **Docker** → *Blank* → hardware **CPU basic (free)**.
-2. **Add secrets** (Space → Settings → *Variables and secrets*): `MASTER_PASSWORD` and `ADMIN_PASSWORD`.
-   The backend refuses to start in production without them. Optionally `DEMO_PASSWORD` (default `kl-demo-2026`).
-3. **Create a token**: huggingface.co → Settings → *Access Tokens* → **Write**.
-4. **Publish** — either:
-   - **GitHub Actions** (nothing to install): in this GitHub repo add the secret `HF_TOKEN` and the variable
-     `HF_SPACE` (e.g. `your-name/kl-assistant`), then *Actions → deploy to Hugging Face Space → Run workflow*; or
-   - **from your machine** (Git Bash on Windows): `HF_TOKEN=hf_xxx ./deploy/huggingface/push_to_space.sh your-name/kl-assistant`
-5. The first build takes about 15–25 minutes (it bakes the models into the image). Then open
-   `https://your-name-kl-assistant.hf.space`.
+**You need:** Windows 10/11 with [Docker Desktop](https://www.docker.com/products/docker-desktop/) (16 GB RAM recommended).
+The [Ollama app](https://ollama.com/download) is optional but recommended: if it is running, the script uses it,
+and answers are much faster because it can use your GPU. Without it, Ollama runs inside Docker on the CPU.
 
-**What to expect on free hardware:** answers take roughly 20–60 seconds on CPU; the Space sleeps after a period
-without visitors and takes a few minutes to wake; data resets on restart. Open it a few minutes before the
-interview and ask one question to warm it up. For faster answers, switch the Space to a paid CPU/GPU tier,
-or build with a smaller model: `LLM_MODEL` is a Docker build argument (e.g. `qwen2.5:3b-instruct`).
+**Start** (in the project folder, PowerShell):
+```powershell
+.\showcase.ps1
+```
+If Windows says running scripts is disabled, double-click **`showcase.cmd`** instead, or run
+`powershell -ExecutionPolicy Bypass -File .\showcase.ps1`.
+
+The script checks Docker, creates `.env` with random master/admin passwords on the first run, downloads the model
+if needed, builds and starts everything (10–20 minutes the first time, under a minute afterwards), waits until the
+app answers, and prints:
+
+```
+ This computer : http://localhost:8080
+ Public link   : https://<random-words>.trycloudflare.com   (copied to the clipboard)
+ Demo login    : demo / kl-demo-2026  (or the 'Use demo account' button)
+ Admin logins  : master / admin, passwords in .env
+```
+
+On every start the sample KL documents in `backend/demo_data/` are loaded (if missing) and the demo staff
+account is created; your own uploads, users and chats are kept between runs.
+
+| Command | What it does |
+| ------- | ------------ |
+| `.\showcase.ps1 -Stop` | Stop everything (data is kept) |
+| `.\showcase.ps1 -NoTunnel` | Local only, no public link |
+| `.\showcase.ps1 -BundledOllama` | Use Ollama in Docker even if the app is installed |
+
+**Before the interview:** start it 10 minutes early and ask one question so the model is loaded. Keep the PC awake
+(disable sleep) and on a stable connection. The quick-tunnel link changes every time you start; send the new one.
+
+**Fixed address (optional):** with a free Cloudflare account and a domain managed by Cloudflare, create a tunnel in
+*Zero Trust → Networks → Tunnels*, add a public hostname pointing to `http://nginx:80`, put the tunnel token in
+`CLOUDFLARE_TUNNEL_TOKEN` in `.env`, and run `.\showcase.ps1 -NamedTunnel`.
+
+**If streaming is blocked:** some proxies and tunnels don't pass Server-Sent Events. The chat detects this and
+fetches the complete answer instead, so it still works — the answer just appears all at once.
+
+On macOS/Linux, the same works with `docker compose --profile bundled-ollama --profile tunnel up -d --build`
+followed by `docker compose logs tunnel` to find the link (see the comments in `docker-compose.yml`).
 
 ---
 
@@ -311,7 +338,7 @@ frontend-angular/
   src/app/core      # API client (SSE streaming), auth, guards
   src/app/features  # chat, documents, users, metrics, logs
 frontend/           # legacy Streamlit UI (not deployed)
-deploy/huggingface/ # single-container showcase (Dockerfile, start.sh, push script)
+showcase.ps1        # one-command local showcase with a public link (Windows)
 backend/demo_data/  # sample KL documents loaded in demo mode
 
 nginx/

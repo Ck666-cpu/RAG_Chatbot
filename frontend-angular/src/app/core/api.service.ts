@@ -3,7 +3,7 @@ import { Injectable, inject } from '@angular/core';
 import { firstValueFrom } from 'rxjs';
 import { environment } from '../../environments/environment';
 import {
-  ChartPoint, ChatMessage, ChatSession, DemoInfo, DocSummary, FeedbackSummary,
+  ChartPoint, ChatMessage, ChatSession, DemoInfo, DocSummary, Evidence, FeedbackSummary,
   RbacMetrics, StreamEvent, SystemLog, User,
 } from './models';
 
@@ -52,6 +52,13 @@ export class ApiService {
   }
   summarize(fileName: string, mode: 'summary' | 'infographic', focus?: string) {
     return this.post<DocSummary>('/crag/document_summary', { file_name: fileName, mode, focus: focus || null });
+  }
+  /** Non-streaming answer; used when a proxy or tunnel blocks Server-Sent Events. */
+  query(body: { question: string; session_id: number | null; file_filter: string | null }) {
+    return this.post<{
+      session_id: number; message_id: number | null; answer: string; sources: string[];
+      evidence: Evidence[]; bleu_score: number; grounding_score?: number; confidence: number;
+    }>('/crag/query', body);
   }
   visualize(text: string, hint = 'visualize this data as a chart') {
     return this.post<{ chart_data: ChartPoint[]; summary: string }>('/crag/visualize', { text, hint });

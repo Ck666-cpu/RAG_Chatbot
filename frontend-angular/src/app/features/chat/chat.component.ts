@@ -1,7 +1,7 @@
 import { Component, ElementRef, OnDestroy, OnInit, computed, inject, signal, viewChild } from '@angular/core';
 import { DecimalPipe } from '@angular/common';
 import { FormsModule } from '@angular/forms';
-import { ApiService, errorMessage } from '../../core/api.service';
+import { ApiError, ApiService, errorMessage } from '../../core/api.service';
 import { AuthService } from '../../core/auth.service';
 import { ChatMessage, ChatSession, Evidence } from '../../core/models';
 import { ChartComponent } from '../../shared/chart.component';
@@ -20,6 +20,17 @@ const SUGGESTIONS = [
 ];
 
 const REFUSAL = /^(no relevant info(r)?mation found|this chatbot (is limited to|answers questions about) kuala lumpur)/i;
+
+/** The stream broke for a reason a plain request might not hit (proxy, tunnel, network). */
+class StreamFailure extends Error {
+  constructor(message: string, public transport: boolean) { super(message); }
+}
+
+function isTransportFailure(e: unknown): boolean {
+  if (e instanceof StreamFailure) return e.transport;
+  if (e instanceof ApiError) return e.status === 0 || e.status >= 500;   // 4xx: a real refusal, don't retry
+  return e instanceof TypeError;   // fetch network error, or a body the proxy cut off
+}
 
 @Component({
   selector: 'app-chat',
@@ -127,32 +138,34 @@ export class ChatComponent implements OnInit, OnDestroy {
     this.messages.update(m => [...m, { role: 'user', content: question, timestamp: new Date().toISOString() }, assistant]);
     this.scrollToBottom();
 
+    const body = { question, session_id: this.activeId(), file_filter: this.scope() || null };
+    let gotFinal = false;
+    let gotText = false;
     try {
-      const stream = this.api.queryStream(
-        { question, session_id: this.activeId(), file_filter: this.scope() || null },
-        this.auth.token(),
-        this.abort.signal,
-      );
+      const stream = this.api.queryStream(body, this.auth.token(), this.abort.signal);
       for await (const ev of stream) {
         if (ev.type === 'status') this.patchLast({ status: ev.message });
-        else if (ev.type === 'delta') { this.patchLast(m => ({ content: m.content + ev.text, status: undefined })); this.scrollToBottom(); }
-        else if (ev.type === 'error') throw new Error(ev.message);
+        else if (ev.type === 'delta') {
+          gotText = true;
+          this.patchLast(m => ({ content: m.content + ev.text, status: undefined }));
+          this.scrollToBottom();
+        } else if (ev.type === 'error') throw new StreamFailure(ev.message, false);
         else if (ev.type === 'final') {
-          this.patchLast({
-            id: ev.message_id, content: ev.answer, streaming: false, status: undefined,
-            sources: ev.sources, evidence: ev.evidence, confidence: ev.confidence,
-            grounding_score: ev.grounding_score ?? ev.bleu_score ?? null,
-            refused: ev.refused ?? REFUSAL.test(ev.answer.trim()), timestamp: new Date().toISOString(),
+          gotFinal = true;
+          this.applyFinal(ev.session_id, {
+            id: ev.message_id, content: ev.answer, sources: ev.sources, evidence: ev.evidence, confidence: ev.confidence,
+            grounding_score: ev.grounding_score ?? ev.bleu_score ?? null, refused: ev.refused ?? REFUSAL.test(ev.answer.trim()),
           });
-          if (this.activeId() !== ev.session_id) {
-            this.activeId.set(ev.session_id);
-            this.loadSessions();
-          }
         }
       }
+      if (!gotFinal) throw new StreamFailure('The connection closed before the answer finished.', true);
     } catch (e) {
       if ((e as Error).name === 'AbortError') {
         this.patchLast(m => ({ streaming: false, status: undefined, content: m.content ? m.content + '\n\n_Stopped._' : '_Stopped before an answer was generated._' }));
+      } else if (!gotFinal && !gotText && isTransportFailure(e)) {
+        // Some proxies and tunnels block or cut Server-Sent Events. Nothing was saved
+        // yet, so ask again without streaming and show the whole answer at once.
+        await this.fallbackQuery(body);
       } else {
         this.patchLast({ streaming: false, status: undefined, content: `⚠️ ${errorMessage(e)}` });
       }
@@ -161,6 +174,27 @@ export class ChatComponent implements OnInit, OnDestroy {
       this.busy.set(false);
       this.abort = null;
       this.scrollToBottom();
+    }
+  }
+
+  private async fallbackQuery(body: { question: string; session_id: number | null; file_filter: string | null }) {
+    this.patchLast({ status: 'Waiting for the full answer…' });
+    try {
+      const r = await this.api.query(body);
+      this.applyFinal(r.session_id, {
+        id: r.message_id, content: r.answer, sources: r.sources, evidence: r.evidence, confidence: r.confidence,
+        grounding_score: r.grounding_score ?? r.bleu_score ?? null, refused: REFUSAL.test(r.answer.trim()),
+      });
+    } catch (e) {
+      this.patchLast({ streaming: false, status: undefined, content: `⚠️ ${errorMessage(e)}` });
+    }
+  }
+
+  private applyFinal(sessionId: number, patch: Partial<ChatMessage>) {
+    this.patchLast({ ...patch, streaming: false, status: undefined, timestamp: new Date().toISOString() });
+    if (this.activeId() !== sessionId) {
+      this.activeId.set(sessionId);
+      this.loadSessions();
     }
   }
 

@@ -16,7 +16,7 @@ npm run build      # output: dist/frontend-angular/browser
 
 The app always calls the API at `/api` (same origin):
 - **docker-compose**: the edge nginx proxies `/api/` to the backend.
-- **Hugging Face Space**: FastAPI serves both the API (`/api`) and these static files (`app/serve.py`).
+- **single-process mode** (`backend/app/serve.py`): FastAPI serves both the API (`/api`) and these static files.
 - **dev server**: `proxy.conf.json`.
 
 ## Structure

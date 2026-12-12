@@ -1,8 +1,7 @@
 """
 Showcase bootstrap (DEMO_MODE=true).
 
-Hosted demos such as a Hugging Face Space start from an empty disk on every
-restart, so on startup we:
+Makes a fresh install demo-ready (showcase.ps1 turns it on), so on startup we:
   1. create a staff account (DEMO_USERNAME / DEMO_PASSWORD) if it does not exist,
   2. ingest the sample documents from DEMO_DATA_DIR when the collection is empty,
   3. give the demo account access to those documents.
