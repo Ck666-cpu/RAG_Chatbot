@@ -12,14 +12,16 @@ RUN apt-get update && apt-get install -y \
     && rm -rf /var/lib/apt/lists/*
 
 COPY requirements.txt .
-# PyTorch first. The CPU-only index is an *extra* source: pip takes its smaller
-# "+cpu" build when it has torch >= 2.6 for this platform, and otherwise falls back
-# to the regular package. (Using only the CPU index installed a torch too old for
-# transformers 5.x, which then failed at startup with "Could not import module
-# 'PreTrainedModel'".)
-RUN pip install --no-cache-dir "torch>=2.6" --extra-index-url https://download.pytorch.org/whl/cpu \
- && pip install --no-cache-dir -r requirements.txt \
- && python -c "import torch, transformers; from transformers import PreTrainedModel; from llama_index.embeddings.huggingface import HuggingFaceEmbedding; print('ML stack OK: torch', torch.__version__, '| transformers', transformers.__version__)"
+# PyTorch first, CPU-only (the default build bundles CUDA and adds several GB).
+# torch and torchvision must come from the SAME build: docling pulls in torchvision,
+# and a regular torchvision next to a "+cpu" torch fails with
+# "operator torchvision::nms does not exist", which transformers then reports as
+# "Could not import module 'PreTrainedModel'". So install both here from the CPU
+# index, and keep that index available when the rest of the requirements resolve.
+ARG TORCH_INDEX=https://download.pytorch.org/whl/cpu
+RUN pip install --no-cache-dir "torch>=2.6" torchvision --extra-index-url ${TORCH_INDEX} \
+ && pip install --no-cache-dir -r requirements.txt --extra-index-url ${TORCH_INDEX} \
+ && python -c "import torch, torchvision, transformers; from transformers import PreTrainedModel; from llama_index.embeddings.huggingface import HuggingFaceEmbedding; print('ML stack OK: torch', torch.__version__, '| torchvision', torchvision.__version__, '| transformers', transformers.__version__)"
 
 COPY . .
 
