@@ -76,6 +76,23 @@ function Test-Http([string]$Url, [int]$TimeoutSec = 3) {
   } catch { return $false }
 }
 
+# Returns a description of whatever holds the port, or $null if this app can use it.
+function Get-PortOwner([int]$P) {
+  $names = @(& docker ps --filter "publish=$P" --format '{{.Names}}' 2>$null | Where-Object { $_ })
+  if ($names -contains 'crag-nginx') { return $null }          # our own app from a previous start
+  if ($names.Count -gt 0) { return "the Docker container '$($names -join "', '")'" }
+  $listener = $null
+  try {
+    $listener = New-Object System.Net.Sockets.TcpListener ([System.Net.IPAddress]::Any), $P
+    $listener.Start()
+    return $null
+  } catch {
+    return 'another program'
+  } finally {
+    if ($listener) { try { $listener.Stop() } catch { } }
+  }
+}
+
 function Invoke-Compose([string[]]$ComposeArgs) {
   & docker compose @ComposeArgs
   return $LASTEXITCODE
@@ -136,7 +153,19 @@ if (-not (Test-Path -LiteralPath $envPath)) {
 }
 $settings = Read-DotEnv $envPath
 $model = Get-Setting $settings 'LLM_MODEL' 'phi3:3.8b-instruct'
-if ($Port -le 0) { $Port = [int](Get-Setting $settings 'HTTP_PORT' '80') }
+$portFromUser = $Port -gt 0
+if (-not $portFromUser) { $Port = [int](Get-Setting $settings 'HTTP_PORT' '80') }
+$owner = Get-PortOwner $Port
+if ($owner) {
+  if ($portFromUser) { Fail "Port $Port is already used by $owner. Pick another one with -Port, e.g. -Port 8090." }
+  $wanted = $Port
+  for ($candidate = $wanted + 1; $candidate -le $wanted + 50; $candidate++) {
+    if (-not (Get-PortOwner $candidate)) { $Port = $candidate; break }
+  }
+  if ($Port -eq $wanted) { Fail "Port $wanted is used by $owner and no free port was found nearby. Set HTTP_PORT in .env." }
+  Write-Note "Port $wanted is already used by $owner, so this app will use port $Port."
+  Write-Note "(To keep it, change HTTP_PORT in .env to $Port.)"
+}
 $env:HTTP_PORT = "$Port"
 if ((Get-Setting $settings 'APP_ENV' 'development') -eq 'production') {
   foreach ($k in 'MASTER_PASSWORD', 'ADMIN_PASSWORD') {
