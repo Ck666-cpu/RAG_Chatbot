@@ -94,7 +94,9 @@ function Get-PortOwner([int]$P) {
 }
 
 function Invoke-Compose([string[]]$ComposeArgs) {
-  & docker compose @ComposeArgs
+  # Out-Host: show docker's output on screen. Without it the output becomes part of
+  # this function's return value and the exit-code check misreads success as failure.
+  & docker compose @ComposeArgs | Out-Host
   return $LASTEXITCODE
 }
 
