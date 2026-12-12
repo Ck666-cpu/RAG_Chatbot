@@ -12,6 +12,9 @@ casbin>=1.35.0
 casbin-sqlalchemy-adapter>=0.5.0
 
 # LLM, Vector Store & RAG
+# transformers 5.x silently disables PyTorch older than 2.6 (then fails with
+# "Could not import module 'PreTrainedModel'"), so require a new enough torch.
+torch>=2.6
 qdrant-client>=1.9
 llama-index
 llama-index-llms-ollama

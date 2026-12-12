@@ -12,10 +12,14 @@ RUN apt-get update && apt-get install -y \
     && rm -rf /var/lib/apt/lists/*
 
 COPY requirements.txt .
-# CPU-only PyTorch first: the default wheel bundles CUDA and adds several GB to the image.
-# The LLM runs in Ollama, so the backend only needs CPU for embeddings and reranking.
-RUN pip install --no-cache-dir torch --index-url https://download.pytorch.org/whl/cpu \
- && pip install --no-cache-dir -r requirements.txt
+# PyTorch first. The CPU-only index is an *extra* source: pip takes its smaller
+# "+cpu" build when it has torch >= 2.6 for this platform, and otherwise falls back
+# to the regular package. (Using only the CPU index installed a torch too old for
+# transformers 5.x, which then failed at startup with "Could not import module
+# 'PreTrainedModel'".)
+RUN pip install --no-cache-dir "torch>=2.6" --extra-index-url https://download.pytorch.org/whl/cpu \
+ && pip install --no-cache-dir -r requirements.txt \
+ && python -c "import torch, transformers; from transformers import PreTrainedModel; from llama_index.embeddings.huggingface import HuggingFaceEmbedding; print('ML stack OK: torch', torch.__version__, '| transformers', transformers.__version__)"
 
 COPY . .
 

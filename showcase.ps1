@@ -228,6 +228,14 @@ Write-Step 'Waiting for the app to answer (the first start downloads the search 
 $local = "http://localhost:$Port"
 $deadline = (Get-Date).AddMinutes($StartupTimeoutMinutes)
 while (-not (Test-Http "$local/api/health")) {
+  # a backend that crashes on startup is restarted by Docker over and over: stop early
+  $restarts = 0
+  [int]::TryParse(((& docker inspect -f '{{.RestartCount}}' crag-backend 2>$null) | Select-Object -First 1), [ref]$restarts) | Out-Null
+  if ($restarts -ge 3) {
+    Write-Host ''
+    & docker compose @profiles logs --tail 40 backend
+    Fail "The backend keeps crashing on startup (restarted $restarts times). Its log is above; send it for help."
+  }
   if ((Get-Date) -gt $deadline) {
     & docker compose @profiles logs --tail 40 backend
     Fail "The app did not start within $StartupTimeoutMinutes minutes. The backend log is above."
