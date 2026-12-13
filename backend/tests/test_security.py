@@ -53,14 +53,14 @@ def crag_mock(app):
 class TestRetrievalAccessGuards:
     def test_empty_accessible_files_never_searches_everything(self):
         service, _, _ = build_service()
-        with patch("app.services.crag_service.VectorIndexRetriever") as Retriever:
+        with patch("app.services.crag.retrieval.VectorIndexRetriever") as Retriever:
             nodes = service._retrieve_nodes("security deposit", accessible_files=[])
         assert nodes == []
         Retriever.assert_not_called()
 
     def test_file_filter_outside_accessible_files_is_refused(self):
         service, _, _ = build_service()
-        with patch("app.services.crag_service.VectorIndexRetriever") as Retriever:
+        with patch("app.services.crag.retrieval.VectorIndexRetriever") as Retriever:
             nodes = service._retrieve_nodes("deposit", file_filter="secret.pdf", accessible_files=["public.pdf"])
         assert nodes == []
         Retriever.assert_not_called()
@@ -81,7 +81,7 @@ class TestRetrievalAccessGuards:
         service, _, _ = build_service()
         retriever = MagicMock()
         retriever.retrieve.return_value = []
-        with patch("app.services.crag_service.VectorIndexRetriever", return_value=retriever) as Retriever:
+        with patch("app.services.crag.retrieval.VectorIndexRetriever", return_value=retriever) as Retriever:
             service._retrieve_nodes("deposit", accessible_files=["public.pdf"])
         filters = Retriever.call_args.kwargs["filters"]
         assert filters.filters[0].value == ["public.pdf"]
