@@ -54,7 +54,8 @@ def _load_history(repo: ChatRepository, session_id: Optional[int], username: str
 
 
 def _is_refusal(service, text: str) -> bool:
-    return text in {service.ADMIN_UPDATE_MESSAGE, service.KL_SCOPE_MESSAGE}
+    # the fixed "no information" / "out of scope" replies, in any supported language
+    return service.is_refusal(text)
 
 
 class VisualizeRequest(BaseModel):
@@ -64,6 +65,10 @@ class VisualizeRequest(BaseModel):
 
 class AccessUpdateRequest(BaseModel):
     usernames: list[str]
+
+
+class FollowupsRequest(BaseModel):
+    message_id: int
 
 
 class DocSummaryRequest(BaseModel):
@@ -117,7 +122,7 @@ def query(
     answer_text = result_dict.get("answer", "")
     sources_list = result_dict.get("sources", [])
     evidence = result_dict.get("evidence", [])
-    grounding = float(result_dict.get("bleu_score", 0.0) or 0.0)
+    grounding = None if result_dict.get("language", "en") != "en" else float(result_dict.get("bleu_score", 0.0) or 0.0)
     chart_data = result_dict.get("chart_data", None)
     confidence = result_dict.get("confidence", 0.0)
     session_updates = dict(result_dict.get("session_updates") or {})
@@ -147,7 +152,7 @@ def query(
         answer=answer_text,
         sources=sources_list,
         evidence=evidence,
-        bleu_score=grounding,
+        bleu_score=grounding or 0.0,
         grounding_score=grounding,
         confidence=confidence,
         chart_data=chart_data,
@@ -196,6 +201,27 @@ def list_my_documents(
         all_files=all_files,
     )
     return {"files": accessible}
+
+
+MAX_DOCUMENT_TEXT_CHARS = 1_500_000
+
+
+@router.get("/documents/{filename}/text")
+def get_document_text(
+    filename: str,
+    current=Depends(get_current_user),
+    service=Depends(get_crag_service),
+    _=Depends(check_permission),
+) -> dict:
+    """Full extracted text of a document the caller may read (for the citation viewer)."""
+    if filename not in _accessible_files(service, current):
+        raise HTTPException(status_code=404, detail="Document not found.")
+    text = service._load_doc_text(filename) or ""
+    if not text:
+        # older ingests may have no stored text: rebuild it from the indexed chunks
+        text = "\n\n".join(service.vector_service.get_file_chunks(filename, limit=2000))
+    truncated = len(text) > MAX_DOCUMENT_TEXT_CHARS
+    return {"file_name": filename, "text": text[:MAX_DOCUMENT_TEXT_CHARS], "truncated": truncated}
 
 
 @router.get("/documents/{filename}/access")
@@ -345,7 +371,14 @@ def query_stream(
             return
 
         refusal = _is_refusal(service, running)
-        grounding = service._compute_grounding_score(running, evidence, payload.question) if (evidence and not refusal) else 0.0
+        language = plan.get("language", "en")
+        running = service.localize_reply(running, language)
+        # the grounding score compares answer words with the (English) excerpts, so it
+        # is only meaningful for English answers
+        if evidence and not refusal and language == "en":
+            grounding = service._compute_grounding_score(running, evidence, payload.question)
+        else:
+            grounding = None
 
         repo.append_message(session_id, {"role": "user", "content": payload.question})
         saved = repo.append_message(
@@ -386,6 +419,7 @@ def query_stream(
                 "message_id": saved.get("id"),
                 "answer": running,
                 "refused": refusal,
+                "language": language,
                 "sources": sources_list if not refusal else [],
                 "evidence": evidence,
                 "bleu_score": grounding,
@@ -404,6 +438,23 @@ def query_stream(
             "X-Accel-Buffering": "no",
         },
     )
+
+
+@router.post("/followups")
+def followups(
+    payload: FollowupsRequest,
+    current=Depends(get_current_user),
+    service=Depends(get_crag_service),
+    _=Depends(check_permission),
+) -> dict:
+    """Up to three follow-up questions the cited excerpts can answer. Called after an answer is shown."""
+    if not settings.SUGGEST_FOLLOWUPS:
+        return {"suggestions": []}
+    item = ChatRepository().get_answer_with_question(payload.message_id, current["username"])
+    if item is None:
+        raise HTTPException(status_code=404, detail="Message not found.")
+    language = service.detect_language(item["question"])
+    return {"suggestions": service.suggest_followups(item["question"], item["content"], item["evidence"], language=language)}
 
 
 @router.post("/document_summary")

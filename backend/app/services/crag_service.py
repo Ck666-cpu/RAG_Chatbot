@@ -11,6 +11,8 @@ The steps live in app/services/crag/:
   answerability.py  the answerability check and grounding score
   generation.py     answer style and output safety filter
   documents.py      ingestion, stored texts, summaries
+  language.py       Malay / Chinese questions over English documents
+  followups.py      suggested follow-up questions
 """
 from typing import List, Dict, Any, Optional
 from llama_index.llms.ollama import Ollama
@@ -28,6 +30,8 @@ from app.services.crag.document_scope import DocumentScopeMixin
 from app.services.crag.answerability import AnswerabilityMixin
 from app.services.crag.generation import GenerationMixin
 from app.services.crag.documents import DocumentsMixin
+from app.services.crag.followups import FollowupsMixin
+from app.services.crag.language import LanguageMixin
 
 
 class CRAGService(
@@ -39,6 +43,8 @@ class CRAGService(
     AnswerabilityMixin,
     GenerationMixin,
     DocumentsMixin,
+    LanguageMixin,
+    FollowupsMixin,
 ):
     def __init__(self):
         print(f" [CRAG] Initializing with Model: {settings.LLM_MODEL}...")
@@ -169,10 +175,16 @@ class CRAGService(
         else:
             answer = self._enforce_safe_output(answer)
 
+        language = plan.get("language", "en")
+        refused = self.is_refusal(answer)
+        answer = self.localize_reply(answer, language)
+
         result = {
             "answer": answer,
-            "sources": plan.get("sources", []) if answer != self.ADMIN_UPDATE_MESSAGE else [],
-            "evidence": plan.get("evidence", []) if answer != self.ADMIN_UPDATE_MESSAGE else [],
+            "language": language,
+            "refused": refused,
+            "sources": plan.get("sources", []) if not refused else [],
+            "evidence": plan.get("evidence", []) if not refused else [],
             "intent": plan.get("intent", "DOMAIN"),
             "session_updates": dict(plan.get("session_updates") or {}),
             "chart_data": None,
@@ -185,7 +197,7 @@ class CRAGService(
             if extracted_name:
                 result["session_updates"] = {"user_name": extracted_name}
 
-        if answer not in {self.ADMIN_UPDATE_MESSAGE, self.KL_SCOPE_MESSAGE}:
+        if not refused:
             result["session_updates"].update(
                 self._build_session_state_updates(
                     raw_query=normalized_query,
@@ -205,6 +217,42 @@ class CRAGService(
 
     # streaming plan builder
     def build_rag_plan(
+        self,
+        query: str,
+        history: List[str],
+        session_state: Optional[dict] = None,
+        file_filter: Optional[str] = None,
+        accessible_files: Optional[List[str]] = None,
+    ) -> dict:
+        """
+        Plans the answer: either a direct reply or a grounded prompt for the LLM.
+
+        Malay and Chinese questions are translated to English first, because the
+        documents, scope rules and answerability checks are English; the prompt then
+        asks for the answer in the user's language, and fixed replies are localised.
+        """
+        language = self.detect_language(query)
+        english_query = query
+        if language != "en":
+            english_query = self._translate_to_english(self._normalize_query(query), language)
+            print(f" [CRAG] Language: {language} | translated: {english_query!r}")
+
+        plan = self._build_rag_plan_en(
+            english_query,
+            history,
+            session_state=session_state,
+            file_filter=file_filter,
+            accessible_files=accessible_files,
+        )
+        plan["language"] = language
+        if language != "en":
+            if plan.get("direct_answer") is not None:
+                plan["direct_answer"] = self.localize_reply(plan["direct_answer"], language)
+            elif plan.get("prompt"):
+                plan["prompt"] = self.add_language_instruction(plan["prompt"], language)
+        return plan
+
+    def _build_rag_plan_en(
         self,
         query: str,
         history: List[str],
