@@ -1,3 +1,4 @@
+-c constraints.txt
 # Lightweight set for running the test suite (CI and local).
 # Heavy runtime deps (torch, sentence-transformers, docling) are not needed:
 # the tests mock the embedding model, reranker, LLM and Qdrant.
