@@ -63,6 +63,7 @@ class Settings(BaseModel):
     SCOPED_SEMANTIC_SUPPORT: float = _env_float("SCOPED_SEMANTIC_SUPPORT", 0.46)
     CORRECTIVE_RETRY: bool = _env_bool("CORRECTIVE_RETRY", True)
     MAX_HISTORY_TURNS: int = _env_int("MAX_HISTORY_TURNS", 10)
+    SUGGEST_FOLLOWUPS: bool = _env_bool("SUGGEST_FOLLOWUPS", True)
     CHUNK_SIZE: int = _env_int("CHUNK_SIZE", 512)
     CHUNK_OVERLAP: int = _env_int("CHUNK_OVERLAP", 50)
 

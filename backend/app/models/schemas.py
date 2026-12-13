@@ -100,7 +100,7 @@ class QueryResponse(BaseModel):
     sources: list[str]
     evidence: list[EvidenceItem]
     bleu_score: float
-    grounding_score: float = 0.0
+    grounding_score: float | None = None   # None for non-English answers
     confidence: float
     chart_data: list[Dict[str, Any]] | None = None
 

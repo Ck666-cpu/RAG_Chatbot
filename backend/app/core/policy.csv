@@ -70,3 +70,9 @@ p, staff, /chat/sessions, DELETE
 p, staff, /chat/messages/{message_id}/feedback, POST
 p, master, /chat/feedback/summary, GET
 p, admin, /chat/feedback/summary, GET
+p, master, /crag/followups, POST
+p, admin, /crag/followups, POST
+p, staff, /crag/followups, POST
+p, master, /crag/documents/{filename}/text, GET
+p, admin, /crag/documents/{filename}/text, GET
+p, staff, /crag/documents/{filename}/text, GET

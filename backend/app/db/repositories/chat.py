@@ -97,9 +97,9 @@ class ChatRepository:
                 else:
                     item["evidence"] = []
 
+                item["grounding_score"] = item.get("bleu_score")   # None: not computed (non-English answer)
                 if item.get("bleu_score") is None:
                     item["bleu_score"] = 0.0
-                item["grounding_score"] = item["bleu_score"]
 
                 out.append(item)
 
@@ -147,6 +147,34 @@ class ChatRepository:
             "bleu_score": bleu_score if bleu_score is not None else 0.0,
             "grounding_score": bleu_score if bleu_score is not None else 0.0,
             "evidence": evidence or [],
+        }
+
+    def get_answer_with_question(self, message_id: int, username: str) -> dict | None:
+        """An assistant message the user owns, with the user question just before it."""
+        with db() as conn:
+            row = conn.execute(
+                """
+                SELECT m.id, m.session_id, m.content, m.evidence
+                FROM chat_messages m
+                JOIN chat_sessions s ON s.id = m.session_id
+                WHERE m.id=? AND s.username=? AND m.role='assistant'
+                """,
+                (message_id, username),
+            ).fetchone()
+            if not row:
+                return None
+            question = conn.execute(
+                "SELECT content FROM chat_messages WHERE session_id=? AND id<? AND role='user' ORDER BY id DESC LIMIT 1",
+                (row["session_id"], message_id),
+            ).fetchone()
+        try:
+            evidence = json.loads(row["evidence"]) if row["evidence"] else []
+        except Exception:
+            evidence = []
+        return {
+            "content": row["content"],
+            "evidence": evidence if isinstance(evidence, list) else [],
+            "question": question["content"] if question else "",
         }
 
     # answer feedback

@@ -1,370 +1,264 @@
-# Real Estate CRAG System (MVVM Architecture)
+# KL Property Assistant — Corrective RAG for Kuala Lumpur
 
-## Project Overview
-This repository contains the Final Year Project (FYP) implementation of a **Corrective Retrieval-Augmented Generation (CRAG)** application, specifically tailored for real estate use-cases. The system operates on an MVVM (Model-View-ViewModel) architecture and offers role-based access to a real estate knowledge base through an AI-powered conversational interface.
+[![tests](https://github.com/Ck666-cpu/RAG_Chatbot/actions/workflows/tests.yml/badge.svg)](https://github.com/Ck666-cpu/RAG_Chatbot/actions/workflows/tests.yml)
 
-Users interact with the system to ask complex queries about properties, tenancy laws, and real estate data. The system utilizes Large Language Models (LLMs) alongside vector-based document retrieval to produce highly accurate, grounded answers, backed by evidence. It enables users to query internal documents (e.g., tenancy agreements, policies) and receive **accurate, evidence-based answers**, while ensuring **data privacy and access control**.
+A document-grounded assistant for **Kuala Lumpur property, tenancy and neighbourhood questions**, built as a
+Final Year Project. Every answer comes from the uploaded documents and cites the **file, page and clause** it
+used; when the documents don't cover a question, the assistant says so instead of guessing.
 
-Unlike traditional chatbots, this system:
+It runs **fully locally** (Ollama LLM, local embeddings and reranker, Qdrant), so documents never leave the
+server, and it enforces **role-based access down to individual documents**.
 
-* Uses **internal documents only (no external data leakage)**
-* Applies **Corrective RAG (CRAG)** to reduce hallucinations
-* Enforces **Role-Based Access Control (RBAC)** at both route and document levels
+![Chat with cited sources and suggested follow-up questions](docs/screenshots/chat.png)
 
----
+| Citation opens the document at the quoted passage | Ask in English, Bahasa Melayu or 中文 |
+| --- | --- |
+| ![Document viewer with the cited clause highlighted](docs/screenshots/citation.png) | ![Malay question answered in Malay](docs/screenshots/malay.png) |
 
-## 🎯 Objectives
+<details>
+<summary>More screenshots: sign-in, documents, metrics, phone</summary>
 
-* Improve retrieval of information from unstructured real estate documents
-* Reduce hallucinated or unsupported answers from LLMs
-* Answer any question about Kuala Lumpur (property, tenancy, neighbourhoods, transport, amenities) — strictly from the uploaded documents
-* Ensure **secure and controlled access** to sensitive data
-* Provide a **local, enterprise-ready AI assistant**
+| Sign-in with demo account | Document access control |
+| --- | --- |
+| ![Sign-in page](docs/screenshots/login.png) | ![Documents page](docs/screenshots/documents.png) |
 
----
+| Metrics: answer feedback and Casbin decisions | Phone |
+| --- | --- |
+| ![Metrics page](docs/screenshots/metrics.png) | <img src="docs/screenshots/mobile.png" alt="Chat on a phone" width="300"> |
 
-## 🧠 System Architecture
+</details>
 
-### 🔹 Tech Stack
-
-| Component  | Technology         |
-| ---------- | ------------------ |
-| Frontend   | Angular 19         |
-| Backend    | FastAPI            |
-| Database   | SQLite             |
-| Vector DB  | Qdrant             |
-| LLM        | Phi-3 (via Ollama) |
-| Embeddings | BGE-small          |
-| Reranker   | BGE-reranker       |
-| Auth       | JWT + Casbin RBAC  |
-
-Our technology stack is partitioned into discrete layers to enhance modularity and maintainability:
-- **Frontend (View)**: an `Angular 19` single-page app (standalone components, signals) in `frontend-angular/`, with token-by-token streaming, cited evidence and admin dashboards. The original Streamlit UI is kept in `frontend/` for reference but is no longer deployed.
-- **Backend (API & Logic)**: Built with `FastAPI`, handling business logic, authentication, and orchestrating the AI pipeline.
-- **Vector Database**: `Qdrant` is used to index and semantically search through real estate documents.
-- **AI/LLM Engine**: `Ollama` running `phi3` locally for secure, on-premise inference. Chart extraction also runs on the local model by default; an external OpenAI backend can be enabled explicitly with `ENABLE_EXTERNAL_CHARTS=true`.
-- **Relational Database**: SQLite handles structured relational data such as user accounts, Role-Based Access Control (RBAC), and persistent chat history.
-
-## Key Features
-- **AI-Powered Chat Interface**: Converse with an AI that sources strictly from uploaded administrative documents.
-- **Role-Based Access Control (RBAC)**: Secure access gating mapping users to `Master`, `Admin`, and `Staff` roles.
-- **Document Manager**: Upload and manage knowledge base documents with automatic chunking and vector embedding.
-- **Data Visualizations**: Autonomously extracts parameters from complex queries and renders analytical charts.
-- **System Metrics & Logging**: Comprehensive dashboard to evaluate AI accuracy (BLEU/ROUGE), token usage, and latency.
+> Screenshots are generated by the automated browser tests (`frontend/e2e/screenshots.spec.ts`) using the
+> sample documents and scripted answers, so they show the interface rather than a particular model's output.
 
 ---
 
-## 🔄 System Workflow
+## What it does
 
-1. **User Authentication**
-
-   * Login with username/password (bcrypt hashed)
-   * Token-based authentication
-
-2. **Authorization**
-
-   * Route-level access via **Casbin RBAC**
-   * Document-level filtering per user
-
-3. **Query Processing (CRAG)**
-
-   * Query classification
-   * Context-aware rewriting (for follow-up questions)
-   * Retrieval from Qdrant
-   * Reranking for relevance
-   * Answerability check (CRAG logic)
-
-4. **Response Generation**
-
-   * Generated using **Phi-3**
-   * Strictly grounded on retrieved documents
-   * Fallback if insufficient evidence
-
-5. **Persistence**
-
-   * Chat sessions stored in SQLite
-   * Evidence, confidence, and metadata saved
+- **Grounded answers with citations** — streamed token by token, with the file, page, clause and relevance of
+  each source. *Open in document* shows the full document scrolled to the highlighted passage.
+- **Corrective RAG** — before answering, the system checks whether the retrieved text can actually answer the
+  question; if not, it rewrites the query once and searches again, and only then refuses.
+- **Kuala Lumpur scope** — property, tenancy, buying costs, neighbourhoods, transport and amenities. Questions
+  about other places (e.g. Penang) are declined before any search.
+- **Malay and Chinese** — questions are translated to English for search and checks, and answered in the
+  user's language; the fixed replies are localised too.
+- **Suggested follow-up questions** generated from the cited excerpts, so they are answerable.
+- **Access control** — Casbin RBAC on every API route (master / admin / staff), plus per-document access:
+  staff only ever search, see or open the documents assigned to them.
+- **Admin tools** — document upload (PDF, DOCX, TXT, images with OCR) and access, users and roles, answer
+  feedback and access-decision metrics, a policy simulator, and system error logs.
+- **Also** — 👍/👎 feedback, Markdown export with sources, regenerate, charts from numeric answers,
+  document summaries and infographics, pinned/renamed chats, and a stop button.
 
 ---
 
-## 🛠 Prerequisites
+## How a question is answered
 
-Ensure the following environments are installed and operational on your machine prior to execution:
-1. **Docker Desktop**: Required to host the Qdrant vector database container.
-2. **Ollama**: Must be running locally serving the baseline AI models. 
-   - Ensure the required model is pulled: `ollama pull phi3:mini`
-3. **Python 3.10+**: Base interpreter for backend and frontend.
-
----
-
-## 🚀 Setup & Execution Guide
-
-### 1. Database Initialization
-From the root directory, launch the Qdrant container:
-```powershell
-docker compose up -d
+```mermaid
+flowchart LR
+    Q([Question]) --> L{Language?}
+    L -- Malay / Chinese --> T[Translate to English]
+    L -- English --> C
+    T --> C[Classify intent<br/>greeting · follow-up · KL question]
+    C -- outside KL --> X([Polite refusal])
+    C -- follow-up --> RW[Rewrite as a<br/>standalone question]
+    C -- KL question --> R
+    RW --> R[Hybrid retrieval<br/>dense + BM25, only the<br/>user's documents]
+    R --> RR[Cross-encoder<br/>reranking]
+    RR --> A{Answerable?<br/>coverage, entities,<br/>semantic support}
+    A -- no --> CR[Corrective retry:<br/>rewrite into contract wording,<br/>retrieve again]
+    CR --> A2{Answerable?}
+    A2 -- no --> N([No information found])
+    A -- yes --> G[Local LLM answers<br/>from the context only]
+    A2 -- yes --> G
+    G --> S[Safety filter,<br/>grounding score]
+    S --> O([Answer + citations<br/>+ follow-ups])
 ```
 
-### 2. Backend Setup
-The FastAPI server manages the logical models and connections.
-```powershell
-# Navigate to backend directory
-cd backend
+| Step | Where |
+| --- | --- |
+| Orchestration (`build_rag_plan`, `generate_response`) | `backend/app/services/crag_service.py` |
+| Scope, greetings, names | `backend/app/services/crag/scope.py` |
+| Intent and task-type classification | `backend/app/services/crag/classifier.py` |
+| Follow-up rewriting, corrective retry | `backend/app/services/crag/rewriter.py` |
+| Access-filtered hybrid retrieval, reranking | `backend/app/services/crag/retrieval.py` |
+| Answerability check, grounding score | `backend/app/services/crag/answerability.py` |
+| Answer style, output safety filter | `backend/app/services/crag/generation.py` |
+| Malay / Chinese | `backend/app/services/crag/language.py` |
+| Follow-up suggestions | `backend/app/services/crag/followups.py` |
+| Ingestion (page + clause aware), summaries | `backend/app/services/crag/documents.py` |
 
-# Initialize and activate the virtual environment
-py -m venv .venv
-.\.venv\Scripts\Activate.ps1
+**Ingestion:** text is extracted page by page (pypdf, with Docling OCR and layout parsing for scanned files),
+split at clause and heading boundaries so a chunk never mixes two clauses, and stored with its page number and
+clause id; that is what makes citations like *Page 5 · Clause 7.1* possible.
 
-# Install required dependencies
-pip install -r requirements.txt
+---
+
+## Architecture
+
+```mermaid
+flowchart LR
+    B[Browser<br/>Angular 19] -->|/| N[nginx]
+    B -->|/api| N
+    N --> F[Angular static files]
+    N --> API[FastAPI<br/>auth · Casbin · routes]
+    API --> CR[CRAG pipeline]
+    CR --> Q[(Qdrant<br/>vectors)]
+    CR --> O[Ollama<br/>local LLM]
+    CR --> E[BGE embeddings<br/>+ reranker]
+    API --> S[(SQLite<br/>users · chats · feedback)]
+    T[Cloudflare tunnel<br/>optional] --> N
 ```
 
-**Environment Variables**: copy `backend/.env.example` to `backend/.env`. Everything is optional for local development; the most relevant settings are:
-```env
-APP_ENV=development              # "production" enforces non-default passwords and explicit CORS origins
-MASTER_PASSWORD=change-me        # first-start password for the master account
-ADMIN_PASSWORD=change-me         # first-start password for the admin account
-OLLAMA_BASE_URL=http://localhost:11434
-LLM_MODEL=phi3:3.8b-instruct     # or my-real-estate-bot built from the Modelfile
-# Optional: send answer text to OpenAI for chart extraction (off by default)
-ENABLE_EXTERNAL_CHARTS=false
-OPENAI_API_KEY=
-```
-With Docker Compose, put the same variables in a `.env` file next to `docker-compose.yml`; the backend reaches Ollama and Qdrant by service name automatically.
-
-**Run the Backend Server**:
-```powershell
-uvicorn app.main:app --reload --host 0.0.0.0 --port 8000
-```
-> *Note: Initializing the server for the first time will automatically run database migrations and provision the default administrative accounts.*
-
-### 3. Frontend Setup
-Requires Node.js 20+. Run in a separate terminal:
-```powershell
-cd frontend-angular
-npm install
-npm start
-```
-> Opens on `http://localhost:4200` and proxies `/api` to the backend on port 8000.
+| Layer | Technology |
+| --- | --- |
+| Frontend | Angular 19 (standalone components, signals), SSE streaming, DOMPurify-sanitised Markdown |
+| Backend | FastAPI, Pydantic |
+| Retrieval | LlamaIndex, Qdrant, `BAAI/bge-small-en-v1.5` embeddings, `BAAI/bge-reranker-base`, BM25 fusion |
+| LLM | Ollama (`phi3:3.8b-instruct` by default; any Ollama model via `LLM_MODEL`) |
+| Data | SQLite (users, chats, feedback, access), Qdrant (vectors) |
+| Security | bcrypt, random server-side session tokens, Casbin RBAC, per-document access |
+| Deployment | Docker Compose, nginx, Cloudflare Tunnel |
+| Tests | pytest (backend), Karma/Jasmine (frontend), Playwright (browser), GitHub Actions |
 
 ---
 
-## 🔐 Administrative Credentials
+## Run it
 
-The application seeds two high-privileged accounts on first start, using `MASTER_PASSWORD` and `ADMIN_PASSWORD`.
-In development, if those are unset, it falls back to `master` / `master123` and `admin` / `admin123` and prints a warning.
-With `APP_ENV=production` the backend refuses to start until both are set to non-default values.
+### One command, with a public link (Windows)
 
-The Admin Docs page no longer has a separate password: access is controlled by the user's role (admin/master), enforced by the backend.
+Needs [Docker Desktop](https://www.docker.com/products/docker-desktop/). The [Ollama app](https://ollama.com/download)
+is optional but much faster: if it is running, the script uses it (and your GPU).
 
-## 🔐 Security Features
-
-* 🔒 Password hashing (bcrypt), timing-safe login
-* 🔑 Token-based authentication with server-side logout and expired-token cleanup
-* 🚫 Login lockout after repeated failures (per username)
-* 🧾 Role-Based Access Control (Casbin) on every API route
-* 📂 Document-level access restriction, also enforced for single-document scope and chat sessions
-* 🧯 HTML escaping of document excerpts and generated summaries in the UI
-* 📊 Audit logging & RBAC metrics
-
----
-
-## 📂 Key Features
-
-### 👤 User Features
-
-* Secure login & session management
-* Chat with document-based AI assistant
-* Persistent chat history
-* View supporting evidence (file, page and clause) & confidence
-* Rate answers 👍 / 👎 (shown on the metrics dashboard)
-* Export a conversation with its sources as Markdown
-* Regenerate the last answer
-* Pin, rename, delete chat sessions
-
-### 🛠 Admin Features
-
-* User management (create, update roles, delete)
-* Document upload & access assignment
-* System logs & monitoring dashboard
-* RBAC analytics
-
----
-
-## 📄 Document Processing Pipeline
-
-* Upload document (PDF, DOCX, TXT, images; max 50 MB)
-* Page-by-page text extraction (pypdf), with Docling OCR / layout parsing for scanned files
-* Clause-aware chunking: chunks are split at clause and heading boundaries and keep their page number and clause id
-* Embedding generation
-* Storage in **Qdrant vector database**
-
-### Retrieval
-* Dense search in Qdrant, restricted to the documents the user may read
-* Hybrid fusion: BM25 over the candidate pool, merged with the dense ranking (RRF), so exact clause numbers, RM amounts and names are not missed
-* Cross-encoder reranking (BGE-reranker)
-* Corrective step: if the first retrieval is judged not answerable, the query is rewritten once into contract wording and retrieved again before refusing
-* Thresholds are configurable through environment variables (see `backend/.env.example`)
-
----
-
-## 🧪 Evaluation Results
-
-| Metric        | Result                    |
-| ------------- | ------------------------- |
-| Accuracy      | 86.67%                    |
-| Precision     | 100%                      |
-| Hallucination | 0% (within evaluated set) |
-
-### 📊 Observations
-
-* Strong performance on structured queries
-* Failures mainly due to:
-
-  * OCR limitations
-  * Complex document layout
-  * Entity proximity confusion
-
----
-
-## ⚠️ Limitations
-
-* OCR accuracy affects retrieval quality
-* Complex layouts (tables, forms) may reduce precision
-* Latency from retrieval + reranking pipeline
-* Limited handling of highly ambiguous queries
-
----
-
-## 🚀 Future Improvements
-
-* Support for structured data (tables, forms) beyond Docling's Markdown export
-* Calibrate retrieval thresholds against the evaluation dataset
-* Faithfulness metric (NLI / RAGAS-style) to replace the lexical grounding score
-* Split `crag_service.py` into classifier, rewriter, retriever and answerability modules
-* Suggested follow-up questions
-
-## 🧪 Running the tests
-
-```bash
-cd backend
-pip install -r requirements-dev.txt
-python -m pytest -q
-```
-The suite mocks the LLM, embeddings, reranker and Qdrant, so it runs without models or a GPU. It also runs on every push via GitHub Actions.
-
----
-
-### 4. Access Application
-
-* Frontend: http://localhost:4200 (dev server) or http://localhost:8080 (showcase / docker compose with HTTP_PORT=8080)
-* Backend API: http://localhost:8000 (docs at `/docs`)
-
----
-
-## 🌐 Scope
-
-The assistant answers questions about **Kuala Lumpur**: property and tenancy matters, buying costs,
-neighbourhoods, transport, schools, amenities and local services. Answers come **only from the uploaded
-documents** — if no document covers a question, it says so rather than using the model's own knowledge.
-Questions about places outside Kuala Lumpur (e.g. Penang, Johor) are declined before any search runs.
-To cover a new topic, upload a document about it.
-
----
-
-## 🚀 Live showcase from your own PC (free public link)
-
-The whole app runs on your computer with Docker, and a free **Cloudflare quick tunnel** gives it a public
-`https://….trycloudflare.com` address that anyone can open — no hosting account, card or domain needed.
-Only the website goes through the tunnel; the database, Ollama and the API port stay on `localhost`.
-
-**You need:** Windows 10/11 with [Docker Desktop](https://www.docker.com/products/docker-desktop/) (16 GB RAM recommended).
-The [Ollama app](https://ollama.com/download) is optional but recommended: if it is running, the script uses it,
-and answers are much faster because it can use your GPU. Without it, Ollama runs inside Docker on the CPU.
-
-**Start** (in the project folder, PowerShell):
 ```powershell
 .\showcase.ps1
 ```
-If Windows says running scripts is disabled, double-click **`showcase.cmd`** instead, or run
-`powershell -ExecutionPolicy Bypass -File .\showcase.ps1`.
 
-The script checks Docker, creates `.env` with random master/admin passwords on the first run, downloads the model
-if needed, builds and starts everything (10–20 minutes the first time, under a minute afterwards), waits until the
-app answers, and prints:
+If scripts are blocked, double-click **`showcase.cmd`**. The script creates `.env` with random admin passwords,
+builds and starts everything (10–20 minutes the first time), loads the sample KL documents, and prints:
 
 ```
- This computer : http://localhost:8080
+ This computer : http://127.0.0.1:8080
  Public link   : https://<random-words>.trycloudflare.com   (copied to the clipboard)
  Demo login    : demo / kl-demo-2026  (or the 'Use demo account' button)
  Admin logins  : master / admin, passwords in .env
 ```
 
-On every start the sample KL documents in `backend/demo_data/` are loaded (if missing) and the demo staff
-account is created; your own uploads, users and chats are kept between runs.
-
 | Command | What it does |
-| ------- | ------------ |
-| `.\showcase.ps1 -NewLink` | App already running: make a fresh public link in seconds |
-| `.\showcase.ps1 -Stop` | Stop everything (data is kept) |
-| `.\showcase.ps1 -NoTunnel` | Local only, no public link |
-| `.\showcase.ps1 -BundledOllama` | Use Ollama in Docker even if the app is installed |
+| --- | --- |
+| `.\showcase.ps1 -NewLink` | Make a fresh public link in seconds (the app keeps running) |
+| `.\showcase.ps1 -Stop` | Stop everything; documents, users and chats are kept |
+| `.\showcase.ps1 -NoTunnel` | Local only |
+| `.\showcase.ps1 -BundledOllama` | Run Ollama in Docker even if the app is installed |
+| `.\showcase.ps1 -NamedTunnel` | Fixed address with your own Cloudflare tunnel (`CLOUDFLARE_TUNNEL_TOKEN` in `.env`) |
 
-**Before the interview:** start it 10 minutes early and ask one question so the model is loaded. Keep the PC awake
-(disable sleep) and on a stable connection. A quick-tunnel link stops working for good if the connection drops
-(for example when the PC sleeps; the tunnel log then shows "Tunnel not found"). Run `.\showcase.ps1 -NewLink`
-for a new one; every run of the script also creates a new link, so send the latest.
+The free quick-tunnel link only lives while it stays connected: if the PC sleeps, run `.\showcase.ps1 -NewLink`
+and share the new link. Only the website goes through the tunnel; Qdrant, Ollama and the API port stay on
+`localhost`. If a proxy blocks streaming, the chat falls back to fetching the whole answer.
 
-**Fixed address (optional):** with a free Cloudflare account and a domain managed by Cloudflare, create a tunnel in
-*Zero Trust → Networks → Tunnels*, add a public hostname pointing to `http://nginx:80`, put the tunnel token in
-`CLOUDFLARE_TUNNEL_TOKEN` in `.env`, and run `.\showcase.ps1 -NamedTunnel`.
+On macOS/Linux: `docker compose --profile bundled-ollama --profile tunnel up -d --build`, then
+`docker compose logs tunnel` for the link.
 
-**If streaming is blocked:** some proxies and tunnels don't pass Server-Sent Events. The chat detects this and
-fetches the complete answer instead, so it still works — the answer just appears all at once.
-
-On macOS/Linux, the same works with `docker compose --profile bundled-ollama --profile tunnel up -d --build`
-followed by `docker compose logs tunnel` to find the link (see the comments in `docker-compose.yml`).
-
----
-
-## 📁 Project Structure
+### Development
 
 ```bash
-backend/
-  app/
-    api/        # FastAPI routes
-    services/   # CRAG, vector store logic
-    db/         # database repositories
-    core/       # security & dependencies
+# backend (Python 3.12)
+cd backend
+python -m venv .venv && . .venv/bin/activate      # Windows: .\.venv\Scripts\Activate.ps1
+pip install -r requirements.txt -c constraints.txt
+uvicorn app.main:app --reload --port 8000
 
-frontend-angular/
-  src/app/core      # API client (SSE streaming), auth, guards
-  src/app/features  # chat, documents, users, metrics, logs
-frontend/           # legacy Streamlit UI (not deployed)
-showcase.ps1        # one-command local showcase with a public link (Windows)
-backend/demo_data/  # sample KL documents loaded in demo mode
-
-nginx/
-scripts/
-docker-compose.yml
-README.md
+# frontend (Node 22), in another terminal: http://localhost:4200, proxies /api to :8000
+cd frontend
+npm install
+npm start
 ```
 
+Qdrant and Ollama must be reachable (`docker compose up -d qdrant` and the Ollama app). Settings are documented
+in [`backend/.env.example`](backend/.env.example); `backend/constraints.txt` pins every Python package to the
+versions of a known-good build.
+
+### Accounts
+
+On first start the backend creates `master` and `admin` with `MASTER_PASSWORD` / `ADMIN_PASSWORD`. With
+`APP_ENV=production` it refuses to start without non-default values (the showcase script generates them). In
+development it falls back to `master123` / `admin123` and prints a warning. Demo mode (`DEMO_MODE=true`) adds a
+staff account that can read the sample documents.
+
 ---
 
-## 🧠 Key Contribution
+## Security
 
-This project demonstrates that a **secure, locally deployed CRAG system** can:
-
-* Provide **accurate and grounded answers**
-* Maintain **data privacy**
-* Support **enterprise-level access control**
+- Casbin RBAC on every API route; per-document access enforced for search, single-document scope, the
+  document viewer, summaries and follow-ups. An empty assignment means *no* documents, never *all*.
+- Chats, answers and feedback can only be read or changed by their owner.
+- bcrypt passwords, timing-safe login, per-username lockout after repeated failures, server-side logout.
+- Model output and document text are sanitised (DOMPurify) or rendered as plain text — never raw HTML.
+- Production mode requires real admin passwords and explicit CORS origins; only nginx is exposed publicly.
 
 ---
 
-## ⭐ Acknowledgements
+## Tests
 
-* Ollama (local LLM deployment)
-* Qdrant (vector database)
-* HuggingFace (embedding & reranking models)
-* Casbin (RBAC framework)
+| Suite | Command | What it covers |
+| --- | --- | --- |
+| Backend (pytest, 79 tests) | `cd backend && pip install -r requirements-dev.txt && python -m pytest -q` | CRAG planning, scope, hybrid fusion, answerability, Malay/Chinese, follow-ups, access control, auth hardening, demo bootstrap |
+| Frontend unit (Karma, 17 specs) | `cd frontend && npm run test:ci` | Markdown sanitising, citation passage matching, SSE parsing, streaming fallback rules, refusal detection, charts, auth |
+| Browser (Playwright, 10 tests) | `cd frontend && npm run build && npm run e2e` | Full journeys against the real API with scripted AI answers: login, streaming, sources, citation viewer, follow-ups, Malay, refusals, fallback, roles, admin pages, phone layout |
+
+The backend and browser tests replace the LLM, embeddings and vector store with fakes, so they run in seconds
+without models or a GPU. All three run on every push (GitHub Actions).
+
+---
+
+## Evaluation (FYP)
+
+| Metric | Result |
+| --- | --- |
+| Accuracy | 86.67% |
+| Precision | 100% |
+| Hallucination | 0% (within the evaluated set) |
+
+Failures were mainly due to OCR quality, complex layouts (tables, forms) and confusion between nearby entities.
+The evaluation questions are in [`backend/datasets/malaysia_tenancy_qa.json`](backend/datasets/malaysia_tenancy_qa.json).
+
+## Limitations and next steps
+
+- Answer quality depends on the local model; larger models (e.g. `qwen2.5:7b-instruct`) follow the
+  "context only" rule better than `phi3` but are slower on CPU.
+- OCR and complex layouts still limit retrieval on scanned documents.
+- The grounding score is lexical; an NLI or RAGAS-style faithfulness metric would be more meaningful.
+- Malay/Chinese support relies on the LLM's translation; Malay or Chinese *documents* would also need a
+  multilingual embedding model (`EMBEDDING_MODEL`, e.g. `BAAI/bge-m3`, with a new `COLLECTION_NAME` and re-ingestion).
+
+---
+
+## Project structure
+
+```
+backend/
+  app/
+    api/routes/        FastAPI routes (auth, chat, crag, users, logs, rbac)
+    services/
+      crag_service.py  CRAG orchestration
+      crag/            pipeline steps (see "How a question is answered")
+      vector_store.py  Qdrant, clause-aware chunking
+    core/              settings, Casbin model and policy, dependencies
+    db/                SQLite repositories
+  demo_data/           sample KL documents (demo mode)
+  tests/               pytest
+  constraints.txt      pinned versions
+frontend/
+  src/app/core/        API client (SSE + fallback), auth, guards, chat rules
+  src/app/features/    chat (+ document viewer, summaries), documents, users, metrics, logs
+  e2e/                 Playwright tests and their stub backend
+docs/screenshots/      README images (regenerated by the browser tests)
+nginx/                 reverse proxy for docker compose
+docker-compose.yml     full stack, Ollama and tunnel as profiles
+showcase.ps1           one-command local showcase with a public link
+```
+
+## Acknowledgements
+
+Ollama · Qdrant · LlamaIndex · Hugging Face (BGE models) · Casbin · Angular · FastAPI · Cloudflare Tunnel

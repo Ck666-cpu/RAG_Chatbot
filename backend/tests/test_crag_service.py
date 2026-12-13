@@ -131,7 +131,7 @@ class TestBuildRagPlan:
         mock_retriever = MagicMock()
         mock_retriever.retrieve.return_value = fake_nodes
 
-        with patch("app.services.crag_service.VectorIndexRetriever", return_value=mock_retriever):
+        with patch("app.services.crag.retrieval.VectorIndexRetriever", return_value=mock_retriever):
             plan = service.build_rag_plan("What is the notice period?", history=[])
 
         assert plan["intent"] == "DOMAIN"
@@ -152,7 +152,7 @@ class TestBuildRagPlan:
         mock_retriever = MagicMock()
         mock_retriever.retrieve.return_value = fake_nodes
 
-        with patch("app.services.crag_service.VectorIndexRetriever", return_value=mock_retriever):
+        with patch("app.services.crag.retrieval.VectorIndexRetriever", return_value=mock_retriever):
             plan = service.build_rag_plan(
                 "How much is it?",
                 history=["User: What is the deposit?", "Assistant: The deposit is two months rent."]
@@ -171,7 +171,7 @@ class TestBuildRagPlan:
         mock_retriever = MagicMock()
         mock_retriever.retrieve.return_value = fake_nodes
 
-        with patch("app.services.crag_service.VectorIndexRetriever", return_value=mock_retriever):
+        with patch("app.services.crag.retrieval.VectorIndexRetriever", return_value=mock_retriever):
             plan = service.build_rag_plan("What are the termination clauses?", history=[])
 
         # should still return a domain plan but with empty sources and low confidence
@@ -275,7 +275,7 @@ class TestFollowupResolution:
         mock_retriever = MagicMock()
         mock_retriever.retrieve.return_value = fake_nodes
 
-        with patch("app.services.crag_service.VectorIndexRetriever", return_value=mock_retriever):
+        with patch("app.services.crag.retrieval.VectorIndexRetriever", return_value=mock_retriever):
             with patch.object(service, "_assess_answerability", wraps=service._assess_answerability) as wrapped_assess:
                 plan = service.build_rag_plan(
                     "elaborate more",
@@ -309,7 +309,7 @@ class TestKualaLumpurScope:
     def test_places_outside_kl_are_refused_before_retrieval(self):
         service, mock_llm, _ = build_service()
         mock_llm.complete.return_value.text = "DOMAIN"
-        with patch("app.services.crag_service.VectorIndexRetriever") as Retriever:
+        with patch("app.services.crag.retrieval.VectorIndexRetriever") as Retriever:
             plan = service.build_rag_plan("What is the average rent in Penang?", history=[])
         assert plan["direct_answer"] == service.KL_SCOPE_MESSAGE
         Retriever.assert_not_called()
@@ -319,6 +319,6 @@ class TestKualaLumpurScope:
         mock_llm.complete.return_value.text = "DOMAIN"
         retriever = MagicMock()
         retriever.retrieve.return_value = []
-        with patch("app.services.crag_service.VectorIndexRetriever", return_value=retriever):
+        with patch("app.services.crag.retrieval.VectorIndexRetriever", return_value=retriever):
             plan = service.build_rag_plan("Which LRT station is nearest to Bangsar South?", history=[])
         assert plan["direct_answer"] == service.ADMIN_UPDATE_MESSAGE
