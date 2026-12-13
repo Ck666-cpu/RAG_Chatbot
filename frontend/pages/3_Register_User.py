@@ -1,3 +1,4 @@
+from ui.auth import get_api_base_url
 import streamlit as st
 
 from ui.auth import require_role
@@ -7,7 +8,7 @@ from mvvm.viewmodels.users_vm import UsersViewModel
 
 token, _me = require_role("admin", "master")
 
-base_url = st.session_state.get("api_base_url", "http://127.0.0.1:8000")
+base_url = get_api_base_url()
 api = ApiClient(base_url=base_url, token=token)
 vm = UsersViewModel(api)
 

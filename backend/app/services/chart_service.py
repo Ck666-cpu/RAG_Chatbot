@@ -1,14 +1,19 @@
 """
 ChartService
 ------------
-Uses an external AI API (OpenAI gpt-4o-mini) to extract structured chart data
-from chatbot answer text for visualization in the frontend.
+Extracts structured chart data from chatbot answer text for visualization.
+
+By default this runs fully offline using the local Ollama model. The external
+OpenAI backend is used only when ENABLE_EXTERNAL_CHARTS=true and OPENAI_API_KEY
+is set, because it sends answer text to a third-party API.
 """
 
 from typing import Dict, Any, Optional
 import json
 import re
 import math
+
+import requests
 
 try:
     from openai import OpenAI
@@ -33,21 +38,53 @@ class ChartService:
     def __init__(self):
         self.enabled = False
         self.client = None
+        self.backend = None
+        self.model = None
 
-        if not OPENAI_AVAILABLE:
-            print(" [Chart] openai package not installed. Chart extraction disabled.")
-            return
-        if not settings.OPENAI_API_KEY:
-            print(" [Chart] No OPENAI_API_KEY set. Chart extraction disabled.")
-            return
+        if settings.ENABLE_EXTERNAL_CHARTS:
+            if not OPENAI_AVAILABLE:
+                print(" [Chart] openai package not installed; falling back to local model.")
+            elif not settings.OPENAI_API_KEY:
+                print(" [Chart] ENABLE_EXTERNAL_CHARTS is set but OPENAI_API_KEY is empty; falling back to local model.")
+            else:
+                try:
+                    self.client = OpenAI(api_key=settings.OPENAI_API_KEY)
+                    self.model = settings.OPENAI_MODEL
+                    self.backend = "openai"
+                    self.enabled = True
+                    print(f" [Chart] Using external OpenAI model: {self.model}")
+                    return
+                except Exception as e:
+                    print(f" [Chart] OpenAI initialization failed, falling back to local model: {e}")
 
-        try:
-            self.client = OpenAI(api_key=settings.OPENAI_API_KEY)
-            self.model = settings.OPENAI_MODEL
-            self.enabled = True
-            print(f" [Chart] Initialized with model: {self.model}")
-        except Exception as e:
-            print(f" [Chart] Initialization failed: {e}")
+        # default: local, offline extraction through Ollama
+        self.model = settings.LLM_MODEL
+        self.backend = "ollama"
+        self.enabled = True
+        print(f" [Chart] Using local Ollama model: {self.model}")
+
+    def _complete(self, prompt: str) -> str:
+        if self.backend == "openai" and self.client is not None:
+            response = self.client.chat.completions.create(
+                model=self.model,
+                messages=[{"role": "user", "content": prompt}],
+                temperature=0,
+                max_tokens=500,
+            )
+            return (response.choices[0].message.content or "").strip()
+
+        r = requests.post(
+            f"{settings.OLLAMA_BASE_URL}/api/chat",
+            json={
+                "model": self.model,
+                "messages": [{"role": "user", "content": prompt}],
+                "stream": False,
+                "options": {"temperature": 0, "num_predict": 500},
+            },
+            timeout=120,
+        )
+        r.raise_for_status()
+        return ((r.json().get("message") or {}).get("content") or "").strip()
 
     def _is_chart_query(self, query: str) -> bool:
         q = (query or "").lower()
@@ -130,7 +167,10 @@ class ChartService:
         if not self.enabled:
             return None
 
-        if not answer_text or answer_text.strip() == "Please ask admin to update documents database":
+        if not answer_text:
+            return None
+        lowered = answer_text.strip().lower()
+        if "contact admin to update" in lowered or "no relevant information found" in lowered:
             return None
 
         if not self._is_chart_query(query):
@@ -165,13 +205,7 @@ class ChartService:
 
         try:
             print(f" [Chart] Requesting extraction for: '{query[:60]}'")
-            response = self.client.chat.completions.create(
-                model=self.model,
-                messages=[{"role": "user", "content": prompt}],
-                temperature=0,
-                max_tokens=500,
-            )
-            raw = response.choices[0].message.content.strip()
+            raw = self._complete(prompt)
             print(f" [Chart] Raw response: {raw[:200]}")
 
             if raw.lower() in ("null", "none", ""):

@@ -6,6 +6,7 @@ from pydantic import BaseModel
 class EvidenceItem(BaseModel):
     file_name: str
     page_label: Optional[str] = None
+    clause: Optional[str] = None
     score: float
     excerpt: str
 
@@ -19,6 +20,8 @@ class ChatSession(BaseModel):
 
 class ChatMessage(BaseModel):
     id: Optional[int] = None
+    feedback: Optional[int] = None
+    grounding_score: Optional[float] = None
     role: str
     content: str
     sources: Optional[List[str]] = None
@@ -32,6 +35,8 @@ class ChatMessage(BaseModel):
 
 class ChatQueryResponse(BaseModel):
     session_id: int
+    message_id: Optional[int] = None
+    grounding_score: Optional[float] = None
     answer: str
     sources: Optional[List[str]] = None
     evidence: Optional[List[EvidenceItem]] = None

@@ -57,18 +57,24 @@ class ChatSessionCreateRequest(BaseModel):
 class EvidenceItem(BaseModel):
     file_name: str
     page_label: Optional[str] = None
+    clause: Optional[str] = None
     score: float
     excerpt: str
 
 
 class ChatMessagePublic(BaseModel):
+    id: int | None = None
     role: Literal["user", "assistant", "system"]
     content: str
     timestamp: str
     sources: list[str] = []
     confidence: float | None = None
+    # `bleu_score` is kept for backward compatibility; it is a grounding heuristic,
+    # not BLEU. New clients should read `grounding_score`.
     bleu_score: float | None = None
+    grounding_score: float | None = None
     evidence: list[EvidenceItem] = []
+    feedback: int | None = None  # 1 = helpful, -1 = not helpful, None = no rating
 
 
 class ChatMessageCreateRequest(BaseModel):
@@ -82,16 +88,23 @@ class ChatMessageCreateRequest(BaseModel):
 
 
 class QueryRequest(BaseModel):
-    question: str = Field(min_length=1)
+    question: str = Field(min_length=1, max_length=4000)
     session_id: int | None = None
     file_filter: str | None = None
 
 
 class QueryResponse(BaseModel):
     session_id: int
+    message_id: int | None = None
     answer: str
     sources: list[str]
     evidence: list[EvidenceItem]
     bleu_score: float
+    grounding_score: float = 0.0
     confidence: float
     chart_data: list[Dict[str, Any]] | None = None
+
+
+class FeedbackRequest(BaseModel):
+    rating: Literal[1, -1]
+    comment: str | None = Field(default=None, max_length=1000)

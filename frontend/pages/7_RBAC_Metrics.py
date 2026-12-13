@@ -1,3 +1,4 @@
+from ui.auth import get_api_base_url
 import streamlit as st
 import pandas as pd
 import altair as alt
@@ -13,7 +14,7 @@ if "token" not in st.session_state or not st.session_state.token:
     st.stop()
 
 # build the viewmodel using the token from session state
-api_url = st.secrets.get("API_URL", "http://127.0.0.1:8000")
+api_url = get_api_base_url()
 client = ApiClient(api_url, st.session_state.token)
 vm = RBACViewModel(client)
 
@@ -40,6 +41,28 @@ else:
 col1.metric("Total Enforcement Checks", total_requests)
 col2.metric("Unauthorized Requests Blocked", total_denied, f"{deny_rate:.1f}% Deny Rate")
 col3.metric("Successful Authorizations", total_allowed)
+
+st.divider()
+
+# answer quality from user feedback
+st.markdown("### Answer Feedback")
+try:
+    fb = vm.get_feedback_summary()
+    f1, f2, f3 = st.columns(3)
+    rate = fb.get("helpful_rate")
+    f1.metric("Rated answers", fb.get("total", 0))
+    f2.metric("Helpful", fb.get("helpful", 0), f"{rate * 100:.0f}% helpful" if rate is not None else None)
+    f3.metric("Not helpful", fb.get("not_helpful", 0))
+    negatives = fb.get("recent_negative") or []
+    if negatives:
+        with st.expander(f"Recent answers rated not helpful ({len(negatives)})"):
+            st.dataframe(
+                pd.DataFrame(negatives)[["created_at", "username", "content", "comment"]],
+                hide_index=True,
+                width="stretch",
+            )
+except Exception as e:
+    st.caption(f"Feedback summary unavailable: {e}")
 
 st.divider()
 

@@ -118,7 +118,38 @@ def ensure_rbac_logs_table() -> None:
         )
 
 
+def ensure_feedback_table() -> None:
+    with db() as conn:
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS message_feedback (
+                message_id INTEGER PRIMARY KEY,
+                username TEXT NOT NULL,
+                rating INTEGER NOT NULL CHECK(rating IN (1, -1)),
+                comment TEXT,
+                created_at TEXT NOT NULL,
+                FOREIGN KEY(message_id) REFERENCES chat_messages(id) ON DELETE CASCADE
+            )
+            """
+        )
+
+
+def ensure_login_attempts_table() -> None:
+    with db() as conn:
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS login_attempts (
+                key TEXT PRIMARY KEY,
+                failures INTEGER NOT NULL DEFAULT 0,
+                window_start REAL NOT NULL,
+                locked_until REAL NOT NULL DEFAULT 0
+            )
+            """
+        )
+
+
 def init_db_migrations() -> None:
+    """Idempotent: every step checks before changing anything, so it is safe on every startup."""
     ensure_session_state_column()
     ensure_session_pin_column()
     ensure_chat_message_columns()
@@ -126,3 +157,5 @@ def init_db_migrations() -> None:
     ensure_document_access_table()
     ensure_system_logs_table()
     ensure_rbac_logs_table()
+    ensure_feedback_table()
+    ensure_login_attempts_table()

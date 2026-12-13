@@ -17,6 +17,7 @@ Unlike traditional chatbots, this system:
 
 * Improve retrieval of information from unstructured real estate documents
 * Reduce hallucinated or unsupported answers from LLMs
+* Answer any question about Kuala Lumpur (property, tenancy, neighbourhoods, transport, amenities) — strictly from the uploaded documents
 * Ensure **secure and controlled access** to sensitive data
 * Provide a **local, enterprise-ready AI assistant**
 
@@ -28,7 +29,7 @@ Unlike traditional chatbots, this system:
 
 | Component  | Technology         |
 | ---------- | ------------------ |
-| Frontend   | Streamlit          |
+| Frontend   | Angular 19         |
 | Backend    | FastAPI            |
 | Database   | SQLite             |
 | Vector DB  | Qdrant             |
@@ -38,10 +39,10 @@ Unlike traditional chatbots, this system:
 | Auth       | JWT + Casbin RBAC  |
 
 Our technology stack is partitioned into discrete layers to enhance modularity and maintainability:
-- **Frontend (View)**: Developed using `Streamlit`, offering an interactive, responsive user interface.
+- **Frontend (View)**: an `Angular 19` single-page app (standalone components, signals) in `frontend-angular/`, with token-by-token streaming, cited evidence and admin dashboards. The original Streamlit UI is kept in `frontend/` for reference but is no longer deployed.
 - **Backend (API & Logic)**: Built with `FastAPI`, handling business logic, authentication, and orchestrating the AI pipeline.
 - **Vector Database**: `Qdrant` is used to index and semantically search through real estate documents.
-- **AI/LLM Engine**: `Ollama` running `phi3:mini` locally for secure, on-premise inference. External integration with Gemini API is utilized for structured chart generation.
+- **AI/LLM Engine**: `Ollama` running `phi3` locally for secure, on-premise inference. Chart extraction also runs on the local model by default; an external OpenAI backend can be enabled explicitly with `ENABLE_EXTERNAL_CHARTS=true`.
 - **Relational Database**: SQLite handles structured relational data such as user accounts, Role-Based Access Control (RBAC), and persistent chat history.
 
 ## Key Features
@@ -118,11 +119,18 @@ py -m venv .venv
 pip install -r requirements.txt
 ```
 
-**Environment Variables**: Create a `.env` file inside the `backend/` directory:
+**Environment Variables**: copy `backend/.env.example` to `backend/.env`. Everything is optional for local development; the most relevant settings are:
 ```env
-# Required for autonomous chart payload extraction
-GEMINI_API_KEY=your_gemini_api_key_here
+APP_ENV=development              # "production" enforces non-default passwords and explicit CORS origins
+MASTER_PASSWORD=change-me        # first-start password for the master account
+ADMIN_PASSWORD=change-me         # first-start password for the admin account
+OLLAMA_BASE_URL=http://localhost:11434
+LLM_MODEL=phi3:3.8b-instruct     # or my-real-estate-bot built from the Modelfile
+# Optional: send answer text to OpenAI for chart extraction (off by default)
+ENABLE_EXTERNAL_CHARTS=false
+OPENAI_API_KEY=
 ```
+With Docker Compose, put the same variables in a `.env` file next to `docker-compose.yml`; the backend reaches Ollama and Qdrant by service name automatically.
 
 **Run the Backend Server**:
 ```powershell
@@ -131,38 +139,32 @@ uvicorn app.main:app --reload --host 0.0.0.0 --port 8000
 > *Note: Initializing the server for the first time will automatically run database migrations and provision the default administrative accounts.*
 
 ### 3. Frontend Setup
-The Streamlit interface must be run in a separate terminal.
+Requires Node.js 20+. Run in a separate terminal:
 ```powershell
-# Navigate to frontend directory
-cd frontend
-
-# Initialize and activate the virtual environment
-py -m venv .venv
-.\.venv\Scripts\Activate.ps1
-
-# Install required dependencies
-pip install -r requirements.txt
-
-# Launch the Application
-streamlit run streamlit_app.py
+cd frontend-angular
+npm install
+npm start
 ```
-> The application will automatically bind to `http://localhost:8501`.
+> Opens on `http://localhost:4200` and proxies `/api` to the backend on port 8000.
 
 ---
 
 ## 🔐 Administrative Credentials
 
-The application seeds default high-privileged accounts upon initial database generation. Do not use these in an outward-facing production instance.
-- **Master Account**: `master` / `master123`
-- **System Admin**: `admin` / `admin123`
-- **Admin Docs Password**: `Docs123` (Used to unlock the Admin Docs portal)
+The application seeds two high-privileged accounts on first start, using `MASTER_PASSWORD` and `ADMIN_PASSWORD`.
+In development, if those are unset, it falls back to `master` / `master123` and `admin` / `admin123` and prints a warning.
+With `APP_ENV=production` the backend refuses to start until both are set to non-default values.
+
+The Admin Docs page no longer has a separate password: access is controlled by the user's role (admin/master), enforced by the backend.
 
 ## 🔐 Security Features
 
-* 🔒 Password hashing (bcrypt)
-* 🔑 Token-based authentication
-* 🧾 Role-Based Access Control (RBAC)
-* 📂 Document-level access restriction
+* 🔒 Password hashing (bcrypt), timing-safe login
+* 🔑 Token-based authentication with server-side logout and expired-token cleanup
+* 🚫 Login lockout after repeated failures (per username)
+* 🧾 Role-Based Access Control (Casbin) on every API route
+* 📂 Document-level access restriction, also enforced for single-document scope and chat sessions
+* 🧯 HTML escaping of document excerpts and generated summaries in the UI
 * 📊 Audit logging & RBAC metrics
 
 ---
@@ -174,7 +176,10 @@ The application seeds default high-privileged accounts upon initial database gen
 * Secure login & session management
 * Chat with document-based AI assistant
 * Persistent chat history
-* View supporting evidence & confidence
+* View supporting evidence (file, page and clause) & confidence
+* Rate answers 👍 / 👎 (shown on the metrics dashboard)
+* Export a conversation with its sources as Markdown
+* Regenerate the last answer
 * Pin, rename, delete chat sessions
 
 ### 🛠 Admin Features
@@ -188,11 +193,18 @@ The application seeds default high-privileged accounts upon initial database gen
 
 ## 📄 Document Processing Pipeline
 
-* Upload document (PDF, images, etc.)
-* OCR-based text extraction (if needed)
-* Text cleaning & chunking
+* Upload document (PDF, DOCX, TXT, images; max 50 MB)
+* Page-by-page text extraction (pypdf), with Docling OCR / layout parsing for scanned files
+* Clause-aware chunking: chunks are split at clause and heading boundaries and keep their page number and clause id
 * Embedding generation
 * Storage in **Qdrant vector database**
+
+### Retrieval
+* Dense search in Qdrant, restricted to the documents the user may read
+* Hybrid fusion: BM25 over the candidate pool, merged with the dense ranking (RRF), so exact clause numbers, RM amounts and names are not missed
+* Cross-encoder reranking (BGE-reranker)
+* Corrective step: if the first retrieval is judged not answerable, the query is rewritten once into contract wording and retrieved again before refusing
+* Thresholds are configurable through environment variables (see `backend/.env.example`)
 
 ---
 
@@ -226,18 +238,92 @@ The application seeds default high-privileged accounts upon initial database gen
 
 ## 🚀 Future Improvements
 
-* Better document parsing (layout-aware models)
-* Optimized chunking and retrieval strategies
-* Support for structured data (tables, forms)
-* Improved reranking and confidence scoring
-* Full offline mode for all auxiliary features
+* Support for structured data (tables, forms) beyond Docling's Markdown export
+* Calibrate retrieval thresholds against the evaluation dataset
+* Faithfulness metric (NLI / RAGAS-style) to replace the lexical grounding score
+* Split `crag_service.py` into classifier, rewriter, retriever and answerability modules
+* Suggested follow-up questions
+
+## 🧪 Running the tests
+
+```bash
+cd backend
+pip install -r requirements-dev.txt
+python -m pytest -q
+```
+The suite mocks the LLM, embeddings, reranker and Qdrant, so it runs without models or a GPU. It also runs on every push via GitHub Actions.
 
 ---
 
 ### 4. Access Application
 
-* Frontend: http://localhost:8501
-* Backend API: http://localhost:8000
+* Frontend: http://localhost:4200 (dev server) or http://localhost:8080 (showcase / docker compose with HTTP_PORT=8080)
+* Backend API: http://localhost:8000 (docs at `/docs`)
+
+---
+
+## 🌐 Scope
+
+The assistant answers questions about **Kuala Lumpur**: property and tenancy matters, buying costs,
+neighbourhoods, transport, schools, amenities and local services. Answers come **only from the uploaded
+documents** — if no document covers a question, it says so rather than using the model's own knowledge.
+Questions about places outside Kuala Lumpur (e.g. Penang, Johor) are declined before any search runs.
+To cover a new topic, upload a document about it.
+
+---
+
+## 🚀 Live showcase from your own PC (free public link)
+
+The whole app runs on your computer with Docker, and a free **Cloudflare quick tunnel** gives it a public
+`https://….trycloudflare.com` address that anyone can open — no hosting account, card or domain needed.
+Only the website goes through the tunnel; the database, Ollama and the API port stay on `localhost`.
+
+**You need:** Windows 10/11 with [Docker Desktop](https://www.docker.com/products/docker-desktop/) (16 GB RAM recommended).
+The [Ollama app](https://ollama.com/download) is optional but recommended: if it is running, the script uses it,
+and answers are much faster because it can use your GPU. Without it, Ollama runs inside Docker on the CPU.
+
+**Start** (in the project folder, PowerShell):
+```powershell
+.\showcase.ps1
+```
+If Windows says running scripts is disabled, double-click **`showcase.cmd`** instead, or run
+`powershell -ExecutionPolicy Bypass -File .\showcase.ps1`.
+
+The script checks Docker, creates `.env` with random master/admin passwords on the first run, downloads the model
+if needed, builds and starts everything (10–20 minutes the first time, under a minute afterwards), waits until the
+app answers, and prints:
+
+```
+ This computer : http://localhost:8080
+ Public link   : https://<random-words>.trycloudflare.com   (copied to the clipboard)
+ Demo login    : demo / kl-demo-2026  (or the 'Use demo account' button)
+ Admin logins  : master / admin, passwords in .env
+```
+
+On every start the sample KL documents in `backend/demo_data/` are loaded (if missing) and the demo staff
+account is created; your own uploads, users and chats are kept between runs.
+
+| Command | What it does |
+| ------- | ------------ |
+| `.\showcase.ps1 -NewLink` | App already running: make a fresh public link in seconds |
+| `.\showcase.ps1 -Stop` | Stop everything (data is kept) |
+| `.\showcase.ps1 -NoTunnel` | Local only, no public link |
+| `.\showcase.ps1 -BundledOllama` | Use Ollama in Docker even if the app is installed |
+
+**Before the interview:** start it 10 minutes early and ask one question so the model is loaded. Keep the PC awake
+(disable sleep) and on a stable connection. A quick-tunnel link stops working for good if the connection drops
+(for example when the PC sleeps; the tunnel log then shows "Tunnel not found"). Run `.\showcase.ps1 -NewLink`
+for a new one; every run of the script also creates a new link, so send the latest.
+
+**Fixed address (optional):** with a free Cloudflare account and a domain managed by Cloudflare, create a tunnel in
+*Zero Trust → Networks → Tunnels*, add a public hostname pointing to `http://nginx:80`, put the tunnel token in
+`CLOUDFLARE_TUNNEL_TOKEN` in `.env`, and run `.\showcase.ps1 -NamedTunnel`.
+
+**If streaming is blocked:** some proxies and tunnels don't pass Server-Sent Events. The chat detects this and
+fetches the complete answer instead, so it still works — the answer just appears all at once.
+
+On macOS/Linux, the same works with `docker compose --profile bundled-ollama --profile tunnel up -d --build`
+followed by `docker compose logs tunnel` to find the link (see the comments in `docker-compose.yml`).
 
 ---
 
@@ -251,8 +337,12 @@ backend/
     db/         # database repositories
     core/       # security & dependencies
 
-frontend/
-  # Streamlit UI
+frontend-angular/
+  src/app/core      # API client (SSE streaming), auth, guards
+  src/app/features  # chat, documents, users, metrics, logs
+frontend/           # legacy Streamlit UI (not deployed)
+showcase.ps1        # one-command local showcase with a public link (Windows)
+backend/demo_data/  # sample KL documents loaded in demo mode
 
 nginx/
 scripts/

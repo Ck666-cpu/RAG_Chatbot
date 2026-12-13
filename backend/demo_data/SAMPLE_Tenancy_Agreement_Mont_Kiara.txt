@@ -1,0 +1,43 @@
+SAMPLE TENANCY AGREEMENT (FICTIONAL - FOR DEMONSTRATION ONLY)
+The parties, address and amounts below are fictional and used only to demonstrate the chatbot.
+
+This Tenancy Agreement is made between Encik Ahmad bin Ali (the "Landlord") and Ms. Tan Mei Ling (the "Tenant")
+for the condominium unit at Unit A-12-3, Residensi Kiara Contoh, Jalan Kiara, Mont Kiara, 50480 Kuala Lumpur (the "Premises").
+
+1. TERM
+1.1 The tenancy is for a fixed term of two (2) years commencing on 1 January 2026 and ending on 31 December 2027.
+1.2 The Tenant has an option to renew for a further one (1) year at a rent not exceeding ten percent (10%) above the current rent, by giving written notice at least two (2) months before expiry.
+
+2. RENT
+2.1 The monthly rent is RM3,500 payable in advance on or before the 7th day of each calendar month.
+2.2 Rent paid after the 7th day is subject to a late payment charge of RM10 per day.
+2.3 If rent remains unpaid for more than fourteen (14) days after the due date, the Landlord may terminate this tenancy under Clause 7.2.
+
+3. DEPOSITS
+3.1 Security deposit: RM7,000, equal to two (2) months' rent.
+3.2 Utility deposit: RM1,750, equal to half (0.5) a month's rent.
+3.3 Both deposits are refundable within fourteen (14) days after the tenancy ends, less deductions for unpaid rent, unpaid utility bills and damage beyond fair wear and tear.
+3.4 The Tenant may not use the security deposit to pay rent during the term.
+
+4. UTILITIES AND CHARGES
+4.1 The Tenant pays electricity (TNB), water (Air Selangor), internet and gas bills for the Premises.
+4.2 The Landlord pays the maintenance fee and sinking fund to the management corporation, quit rent (cukai tanah) and assessment (cukai pintu) to DBKL.
+
+5. MAINTENANCE AND REPAIRS
+5.1 The Tenant is responsible for minor repairs costing up to RM200 per item, such as light bulbs, tap washers and air-conditioner filter cleaning.
+5.2 The Landlord is responsible for structural repairs, plumbing and electrical wiring faults, and repair or replacement of appliances supplied with the Premises, unless the damage was caused by the Tenant's negligence.
+5.3 The Tenant must have the air-conditioners serviced once every six (6) months and keep the receipts.
+
+6. USE OF PREMISES
+6.1 The Premises shall be used as a private residence only.
+6.2 The Tenant shall not sublet or assign the Premises without the Landlord's written consent.
+6.3 Pets are not allowed without the Landlord's written consent and the approval of the building management.
+6.4 The Landlord may inspect the Premises at reasonable times with at least twenty-four (24) hours' notice.
+
+7. TERMINATION
+7.1 Early termination by the Tenant: the Tenant may end the tenancy after the first twelve (12) months by giving two (2) months' written notice. If the Tenant leaves within the first twelve (12) months, the security deposit is forfeited.
+7.2 Termination by the Landlord: the Landlord may terminate if rent is unpaid for more than fourteen (14) days after the due date, or if the Tenant breaches Clause 6, after giving fourteen (14) days' written notice to remedy the breach.
+7.3 On termination the Tenant must return the Premises in the same condition as at the start, fair wear and tear excepted, together with all keys and access cards.
+
+8. GOVERNING LAW
+8.1 This agreement is governed by the laws of Malaysia, and the parties submit to the courts of Kuala Lumpur.

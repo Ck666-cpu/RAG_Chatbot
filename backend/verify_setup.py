@@ -12,7 +12,7 @@ def check_ollama():
     print(f"\n[1] Checking Ollama ({settings.LLM_MODEL})...")
     try:
         # ollama default port 11434
-        res = requests.get("http://localhost:11434/")
+        res = requests.get(f"{settings.OLLAMA_BASE_URL}/")
         if res.status_code == 200:
             print(" - Ollama is RUNNING.")
         else:

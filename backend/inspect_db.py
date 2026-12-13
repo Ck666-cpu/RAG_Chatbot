@@ -11,7 +11,7 @@ def inspect_db():
     print("--- Inspecting Qdrant Database ---")
     client = QdrantClient(url=settings.QDRANT_URL)
     
-    collection_name = "crag_llamaindex"
+    collection_name = settings.COLLECTION_NAME
     
     try:
         # check count

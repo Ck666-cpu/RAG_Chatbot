@@ -1,3 +1,4 @@
+from ui.auth import get_api_base_url, require_role
 import streamlit as st
 import time
 from mvvm.services.api_client import ApiClient
@@ -7,36 +8,12 @@ from mvvm.viewmodels.users_vm import UsersViewModel
 # auth & admin guard
 st.set_page_config(page_title="Admin Docs", page_icon=":material/admin_panel_settings:")
 
-token = st.session_state.get("token")
-user = st.session_state.get("user")
-
-if not token or not user:
-    st.warning("Please log in first.")
-    st.switch_page("pages/0_Login.py")
-    st.stop()
-
-# simple master password check
-if "admin_unlocked" not in st.session_state:
-    st.session_state["admin_unlocked"] = False
-
-if not st.session_state["admin_unlocked"]:
-    st.title("Admin Access Required")
-    st.caption("This area is restricted to Master/Admin users.")
-
-    with st.form("admin_login"):
-        pwd = st.text_input("Enter Master Password", type="password")
-        submitted = st.form_submit_button("Unlock", icon=":material/lock_open:")
-
-        if submitted:
-            if pwd == "Docs123":  # TODO: Move to env var or real RBAC
-                st.session_state["admin_unlocked"] = True
-                st.rerun()
-            else:
-                st.error("Incorrect password.")
-    st.stop()
+# Access is enforced by the backend (Casbin + role checks). This guard only keeps
+# staff from seeing an admin page they could not use anyway.
+token, user = require_role("admin", "master")
 
 # mvvm setup
-base_url = st.session_state.get("api_base_url", "http://127.0.0.1:8000")
+base_url = get_api_base_url()
 try:
     api = ApiClient(base_url=base_url, token=token)
     vm = DocsViewModel(api)
@@ -159,7 +136,7 @@ else:
                             options=staff_users,
                             default=current_access,
                             key=f"ms_{file}",
-                            help="Leave empty = all users can see this document",
+                            help="Only the selected staff can see this document. Leave empty to keep it private to admins.",
                         )
                         scol1, scol2 = st.columns(2)
                         if scol1.button("Save", icon=":material/save:", key=f"save_{file}", type="primary", width="stretch"):
@@ -174,8 +151,3 @@ else:
                         if scol2.button("Cancel", key=f"cancel_{file}", width="stretch"):
                             st.session_state[access_key] = False
                             st.rerun()
-
-st.divider()
-if st.button("Lock Admin Mode", icon=":material/lock:"):
-    st.session_state["admin_unlocked"] = False
-    st.rerun()

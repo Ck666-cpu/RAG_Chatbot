@@ -1,3 +1,6 @@
+from ui.auth import get_api_base_url
+import html
+
 import streamlit as st
 import pandas as pd
 import altair as alt
@@ -27,6 +30,55 @@ def rename_chat_dialog(session_id: int, current_title: str, vm: ChatViewModel):
                 vm.rename_session(session_id, new_title.strip())
             except Exception as e:
                 st.error(f"Failed to rename: {e}")
+        st.rerun()
+
+
+REFUSAL_MARKERS = (
+    "no relevant information found",
+    "no relevant infomation found",  # older stored answers
+    "this chatbot is limited to kuala lumpur",
+)
+
+
+def _is_refusal(text: str) -> bool:
+    t = (text or "").strip().lower()
+    return any(t.startswith(m) for m in REFUSAL_MARKERS)
+
+
+def _render_refusal_hint(evidence: list | None):
+    tips = [
+        "Rephrase using the wording a contract would use (e.g. *security deposit* instead of *deposit money*).",
+        "Scope the question to one document from **Document Scope** in the sidebar.",
+    ]
+    names = []
+    for ev in evidence or []:
+        name = ev.get("file_name") if isinstance(ev, dict) else getattr(ev, "file_name", None)
+        if name and name not in names:
+            names.append(name)
+    if names:
+        tips.append("Closest documents found: " + ", ".join(f"`{n}`" for n in names[:3]))
+    st.info("**Tips:**\n\n" + "\n".join(f"- {t}" for t in tips))
+
+
+def _render_feedback(vm: "ChatViewModel", message_id: int | None, current: int | None):
+    if not message_id:
+        return
+    c1, c2, _ = st.columns([0.08, 0.08, 0.84])
+    up_label = "👍✓" if current == 1 else "👍"
+    down_label = "👎✓" if current == -1 else "👎"
+    if c1.button(up_label, key=f"fb_up_{message_id}", help="Helpful"):
+        try:
+            vm.send_feedback(message_id, 1)
+            st.toast("Thanks for the feedback!")
+        except Exception as e:
+            st.toast(f"Could not save feedback: {e}")
+        st.rerun()
+    if c2.button(down_label, key=f"fb_down_{message_id}", help="Not helpful"):
+        try:
+            vm.send_feedback(message_id, -1)
+            st.toast("Thanks, this helps us improve the answers.")
+        except Exception as e:
+            st.toast(f"Could not save feedback: {e}")
         st.rerun()
 
 
@@ -85,16 +137,25 @@ def _render_evidence_block(evidence: list | None, bleu_score):
             for idx, ev in enumerate(evidence, start=1):
                 file_name = _ev_field(ev, "file_name", "Unknown")
                 page_label = _ev_field(ev, "page_label", "N/A")
+                clause = _ev_field(ev, "clause", None)
                 score = _ev_field(ev, "score", 0)
                 excerpt = _ev_field(ev, "excerpt", "")
 
-                st.markdown(f"**{idx}. {file_name}**")
-                st.caption(f"Page: {page_label} | Score: {score}")
+                location = f"Page: {page_label}" if page_label and page_label != "doc" else "Page: n/a"
+                if clause:
+                    location += f" | Clause: {clause}"
+                st.markdown(f"**{idx}. {html.escape(str(file_name))}**")
+                try:
+                    st.caption(f"{location} | Relevance: {float(score):.2f}")
+                except Exception:
+                    st.caption(location)
                 if excerpt:
+                    # document text is untrusted: escape it before rendering as HTML
+                    safe_excerpt = html.escape(str(excerpt)).replace("\n", "<br>")
                     st.markdown(
                         f"""
 <div style="padding:0.75rem;border-radius:10px;background:rgba(255,255,255,0.04);border:1px solid rgba(255,255,255,0.08);margin-bottom:0.75rem;">
-{excerpt}
+{safe_excerpt}
 </div>
 """,
                         unsafe_allow_html=True,
@@ -168,7 +229,7 @@ if not token or not user:
 
 st.session_state.setdefault("active_session_id", None)
 
-base_url = st.session_state.get("api_base_url", "http://127.0.0.1:8000")
+base_url = get_api_base_url()
 api = ApiClient(base_url=base_url, token=token)
 vm = ChatViewModel(api)
 
@@ -227,6 +288,22 @@ with st.sidebar:
         st.session_state["active_doc_filter"] = None if selected_doc == _DOC_ALL else selected_doc
         if st.session_state["active_doc_filter"]:
             st.caption(f"🔒 Scoped to: `{st.session_state['active_doc_filter']}`")
+
+    _active_for_export = st.session_state.get("active_session_id")
+    if _active_for_export:
+        try:
+            _export_msgs = vm.get_messages(_active_for_export)
+            _export_title = next((s.title for s in vm.list_sessions() if s.id == _active_for_export), "Chat export")
+            st.download_button(
+                "Export chat (.md)",
+                data=ChatViewModel.export_markdown(_export_title, _export_msgs),
+                file_name=f"chat_{_active_for_export}.md",
+                mime="text/markdown",
+                icon=":material/download:",
+                width="stretch",
+            )
+        except Exception:
+            pass
 
     with st.expander("History", expanded=True, icon=":material/history:"):
         if st.button("New Chat", icon=":material/add_comment:", help="Start a fresh chat", width="stretch"):
@@ -351,15 +428,14 @@ if st.session_state.get("doc_summary_result"):
 
         if mode_used == "summary":
             st.markdown(
-                f'<div style="padding:0.5rem 0;color:#e2e8f0;font-size:1.05rem;line-height:1.7;">\n{res.get("text", "*(No content returned)*")}\n</div>',
-                unsafe_allow_html=True,
+                res.get("text") or "*(No content returned)*"
             )
         else:
             info = res.get("infographic")
             if info:
                 # header section
-                title = info.get("title", "Document Insight")
-                one_liner = info.get("one_liner", "Key outcomes from the analysis.")
+                title = html.escape(str(info.get("title", "Document Insight")))
+                one_liner = html.escape(str(info.get("one_liner", "Key outcomes from the analysis.")))
 
                 st.markdown(f"""
                     <div style="margin-bottom: 2rem;">
@@ -389,10 +465,10 @@ if st.session_state.get("doc_summary_result"):
                     for idx, card in enumerate(cards):
                         col_idx = idx % 2 if len(cards) > 1 else 0
                         with cols[col_idx]:
-                            heading = card.get("heading", "Highlight")
+                            heading = html.escape(str(card.get("heading", "Highlight")))
                             bullets = card.get("bullets", [])
 
-                            bullet_html = "".join([f"<li style='margin-bottom:0.5rem;'>{b}</li>" for b in bullets])
+                            bullet_html = "".join([f"<li style='margin-bottom:0.5rem;'>{html.escape(str(b))}</li>" for b in bullets])
                             st.markdown(f"""
                                 <div style="background: rgba(30, 41, 59, 0.45); border: 1px solid rgba(255,255,255,0.08); 
                                             padding: 1.25rem; border-radius: 16px; backdrop-filter: blur(10px); height: 100%; margin-bottom: 1rem;">
@@ -417,8 +493,8 @@ if st.session_state.get("doc_summary_result"):
                         for kt in terms:
                             st.markdown(f"""
                                 <div style="margin-bottom: 0.75rem;">
-                                    <span style="color: #93c5fd; font-weight: 600;">{kt.get('term', '')}</span>: 
-                                    <span style="color: #9ca3af; font-size: 0.9rem;">{kt.get('meaning', '')}</span>
+                                    <span style="color: #93c5fd; font-weight: 600;">{html.escape(str(kt.get('term', '')))}</span>: 
+                                    <span style="color: #9ca3af; font-size: 0.9rem;">{html.escape(str(kt.get('meaning', '')))}</span>
                                 </div>
                             """, unsafe_allow_html=True)
 
@@ -428,8 +504,7 @@ if st.session_state.get("doc_summary_result"):
                         st.markdown("#### :material/quiz: Quick FAQ")
                         for qa in faq:
                             with st.expander(qa.get("q", "Question")):
-                                st.markdown(f"<div style='color: #cbd5e1; line-height: 1.6;'>{qa.get('a', '')}</div>",
-                                            unsafe_allow_html=True)
+                                st.markdown(qa.get("a", ""))
             else:
                 err_msg = res.get("error", "No content returned")
                 st.error(f"Infographic Error: {err_msg}")
@@ -487,9 +562,16 @@ for i, m in enumerate(messages):
     chat_bubble(m.role, m.content, m.sources, m.confidence, timestamp=ts)
 
     evidence = getattr(m, "evidence", None)
-    bleu_score = getattr(m, "bleu_score", None)
+    bleu_score = getattr(m, "grounding_score", None)
+    if bleu_score is None:
+        bleu_score = getattr(m, "bleu_score", None)
     if m.role == "assistant":
-        _render_evidence_block(evidence, bleu_score)
+        if _is_refusal(m.content):
+            if i == len(messages) - 1:
+                _render_refusal_hint(evidence)
+        else:
+            _render_evidence_block(evidence, bleu_score)
+        _render_feedback(vm, getattr(m, "id", None), getattr(m, "feedback", None))
 
     if getattr(m, "chart_data", None):
         _render_chart(m.chart_data, "📊 Visualized Data:")
@@ -497,6 +579,13 @@ for i, m in enumerate(messages):
     inline_key = f"viz_inline_{i}"
     if st.session_state.get(inline_key) and not getattr(m, "chart_data", None):
         _render_chart(st.session_state[inline_key], "📊 Visualized Data")
+
+if messages:
+    last_user = next((m for m in reversed(messages) if m.role == "user"), None)
+    if last_user is not None:
+        if st.button("Regenerate last answer", icon=":material/refresh:", key="regen_last"):
+            st.session_state["_prefill_question"] = last_user.content
+            st.rerun()
 
 _prefill = st.session_state.pop("_prefill_question", None)
 question = st.chat_input("Ask a question… or say 'visualize this' to chart the last answer") or _prefill
@@ -550,6 +639,9 @@ if question:
                 for ev in vm.query_stream(question, active_session_id, file_filter=_file_filter):
                     etype = ev.get("type")
 
+                    if etype == "error":
+                        raise RuntimeError(ev.get("message", "Generation failed."))
+
                     if etype == "status":
                         _status_icons = {
                             "retrieving": "🔍",
@@ -578,9 +670,12 @@ if question:
                 live_box.markdown(final_payload.get("answer", ""))
 
                 temp_evidence = final_payload.get("evidence", [])
-                temp_bleu = final_payload.get("bleu_score", None)
+                temp_bleu = final_payload.get("grounding_score", final_payload.get("bleu_score", None))
                 with evidence_box.container():
-                    _render_evidence_block(temp_evidence, temp_bleu)
+                    if final_payload.get("refused") or _is_refusal(final_payload.get("answer", "")):
+                        _render_refusal_hint(temp_evidence)
+                    else:
+                        _render_evidence_block(temp_evidence, temp_bleu)
 
                 st.session_state["active_session_id"] = final_payload.get("session_id") or active_session_id
 

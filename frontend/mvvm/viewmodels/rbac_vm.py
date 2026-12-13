@@ -24,3 +24,7 @@ class RBACViewModel:
             return self.api.post("/admin/rbac/simulate", payload)
         except Exception as e:
             raise Exception(f"Simulation failed: {str(e)}")
+
+    def get_feedback_summary(self) -> Dict[str, Any]:
+        """Thumbs up/down totals and the latest negatively rated answers."""
+        return self.api.get("/chat/feedback/summary")

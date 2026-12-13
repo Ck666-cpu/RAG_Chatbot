@@ -1,0 +1,29 @@
+SAMPLE KUALA LUMPUR NEIGHBOURHOOD AND TRANSPORT GUIDE (DEMONSTRATION DOCUMENT)
+A short general guide prepared for demonstrating the chatbot. Check current details with the operators before relying on them.
+
+## Public transport overview
+Kuala Lumpur's rail network is operated mainly by Rapid KL and KTM. The main lines are the LRT Kelana Jaya Line, the LRT Ampang and Sri Petaling Lines, the MRT Kajang Line, the MRT Putrajaya Line, the KL Monorail and the KTM Komuter lines. KL Sentral is the main transport hub, connecting the LRT Kelana Jaya Line, KL Monorail, KTM Komuter and the KLIA Ekspres airport train. The KLIA Ekspres runs non-stop between KL Sentral and KLIA in about 28 minutes. Many stations accept contactless bank cards as well as Touch 'n Go cards.
+
+## KLCC and the city centre
+KLCC (Kuala Lumpur City Centre) is home to the Petronas Twin Towers, Suria KLCC mall, KLCC Park and the Kuala Lumpur Convention Centre. The nearest rail station is KLCC on the LRT Kelana Jaya Line. The area has mainly high-rise condominiums and serviced apartments and is popular with expatriates and professionals working in the city centre.
+
+## Bukit Bintang
+Bukit Bintang is KL's main shopping and entertainment district, with Pavilion Kuala Lumpur, Lot 10 and Fahrenheit 88, and the Jalan Alor food street. It is served by the Bukit Bintang MRT station on the Kajang Line and by the KL Monorail. Housing is mostly serviced apartments and condominiums.
+
+## Bangsar and Bangsar South
+Bangsar is an established residential area known for cafes, restaurants and Bangsar Village and Bangsar Shopping Centre. Bangsar LRT station is on the Kelana Jaya Line. Bangsar South is a newer mixed office and residential development; the nearest rail stations are Kerinchi and Universiti on the LRT Kelana Jaya Line. Mid Valley Megamall and The Gardens Mall are close by, next to the Mid Valley KTM Komuter station.
+
+## Mont Kiara
+Mont Kiara is a condominium-dominated neighbourhood north-west of the city centre, popular with expatriate families because of several international schools in and around the area. It has no rail station of its own, so most residents drive or use e-hailing; Publika and Plaza Mont Kiara provide shops and restaurants.
+
+## Bukit Jalil
+Bukit Jalil, in the south of KL, is home to the Bukit Jalil National Stadium and the National Sports Complex. Bukit Jalil LRT station is on the Sri Petaling Line. The area has many newer condominium projects, Bukit Jalil Recreational Park and Pavilion Bukit Jalil mall.
+
+## Cheras
+Cheras is a large, mainly residential area in south-east KL with landed homes and apartments at more affordable prices than the city centre. It is served by several stations on the MRT Kajang Line, such as Taman Midah and Taman Connaught.
+
+## Setapak and Wangsa Maju
+Setapak and Wangsa Maju are residential areas in north-east KL popular with students and young families, with Tunku Abdul Rahman University of Management and Technology (TAR UMT) located in Setapak. Wangsa Maju LRT station is on the Kelana Jaya Line.
+
+## Local authority
+Dewan Bandaraya Kuala Lumpur (DBKL, Kuala Lumpur City Hall) is the local authority for Kuala Lumpur. Property owners pay the annual assessment tax (cukai pintu) to DBKL.

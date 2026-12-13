@@ -112,8 +112,14 @@ with st.sidebar:
     st.divider()
     # logout at absolute bottom
     if st.button("Logout", icon=":material/logout:", width="stretch"):
-        import time
-        with st.spinner("Logging out..."):
-            time.sleep(1.0)
+        # revoke the token server-side so it cannot be reused after logout
+        try:
+            from mvvm.services.api_client import ApiClient
+            from ui.auth import get_api_base_url
+
+            if st.session_state.get("token"):
+                ApiClient(base_url=get_api_base_url(), token=st.session_state["token"], timeout_s=10).post("/auth/logout", {})
+        except Exception:
+            pass  # still clear the local session even if the backend is unreachable
         st.session_state.clear()
         st.rerun()

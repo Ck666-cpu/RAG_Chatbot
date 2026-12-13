@@ -1,0 +1,42 @@
+<main class="wrap">
+  <section class="intro">
+    <div class="brand"><span class="mark"><app-icon name="pinmap" [size]="20" /></span> KL Property Assistant</div>
+    <h1>Answers about Kuala Lumpur, grounded in your documents.</h1>
+    <p>Ask about tenancy agreements, buying costs, neighbourhoods, transport and amenities in KL.
+      Every answer cites the document, page and clause it came from — and if the documents don't cover it, the assistant says so instead of guessing.</p>
+    <ul class="points">
+      <li><app-icon name="check" [size]="16" /> Corrective RAG: hybrid retrieval, reranking and an answerability check</li>
+      <li><app-icon name="check" [size]="16" /> Runs on a local LLM — documents never leave the server</li>
+      <li><app-icon name="check" [size]="16" /> Role-based access down to individual documents</li>
+    </ul>
+  </section>
+
+  <section class="card form-card">
+    <h2>Sign in</h2>
+    @if (error()) { <div class="alert error" role="alert">{{ error() }}</div> }
+
+    <form (ngSubmit)="submit()" autocomplete="on">
+      <div class="field">
+        <label for="u">Username</label>
+        <input id="u" class="input" name="username" [(ngModel)]="username" autocomplete="username" required />
+      </div>
+      <div class="field">
+        <label for="p">Password</label>
+        <input id="p" class="input" name="password" type="password" [(ngModel)]="password" autocomplete="current-password" required />
+      </div>
+      <button class="btn primary full" type="submit" [disabled]="loading() || !username || !password">
+        @if (loading()) { <span class="spinner"></span> } Sign in
+      </button>
+    </form>
+
+    @if (demo()?.enabled && demo()?.username) {
+      <div class="demo">
+        <div>
+          <strong>Trying the demo?</strong>
+          <div class="hint">Staff account <code>{{ demo()?.username }}</code> / <code>{{ demo()?.password }}</code> with sample KL documents.</div>
+        </div>
+        <button class="btn" type="button" (click)="useDemo()" [disabled]="loading()">Use demo account</button>
+      </div>
+    }
+  </section>
+</main>
