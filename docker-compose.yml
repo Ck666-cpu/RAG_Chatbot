@@ -76,7 +76,7 @@ services:
 
   frontend:
     build:
-      context: ./frontend-angular
+      context: ./frontend
     container_name: crag-frontend
     depends_on:
       - backend

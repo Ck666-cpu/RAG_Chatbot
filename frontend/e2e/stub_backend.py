@@ -17,7 +17,7 @@ sys.path.insert(0, os.path.join(ROOT, "backend"))
 STATE = tempfile.mkdtemp(prefix="crag-e2e-")
 os.environ.update(
     SQLITE_PATH=os.path.join(STATE, "app.db"),
-    STATIC_DIR=os.path.join(ROOT, "frontend-angular", "dist", "frontend-angular", "browser"),
+    STATIC_DIR=os.path.join(ROOT, "frontend", "dist", "frontend-angular", "browser"),
     DEMO_MODE="true",
     DEMO_PASSWORD="e2e-demo-pass",
     MASTER_PASSWORD="e2e-master-pass",
