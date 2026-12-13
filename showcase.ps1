@@ -76,21 +76,41 @@ function Test-Http([string]$Url, [int]$TimeoutSec = 3) {
   } catch { return $false }
 }
 
+$DockerProcesses = @('com.docker.backend', 'com.docker.proxy', 'com.docker.vpnkit', 'vpnkit', 'wslrelay', 'dockerd', 'docker-proxy')
+
+# Programs (not Docker) listening on the port, on IPv4 or IPv6, e.g. "Program (pid 123) on ::1".
+# Uses Windows' own listener table, which also sees IPv6-only listeners.
+function Get-PortListeners([int]$P) {
+  if (-not (Get-Command Get-NetTCPConnection -ErrorAction SilentlyContinue)) { return @() }
+  $found = @()
+  foreach ($c in @(Get-NetTCPConnection -State Listen -LocalPort $P -ErrorAction SilentlyContinue)) {
+    $proc = Get-Process -Id $c.OwningProcess -ErrorAction SilentlyContinue
+    $name = if ($proc) { $proc.ProcessName } else { 'unknown' }
+    if ($DockerProcesses -contains $name) { continue }
+    $found += "$name (pid $($c.OwningProcess)) on $($c.LocalAddress)"
+  }
+  return @($found | Select-Object -Unique)
+}
+
 # Returns a description of whatever holds the port, or $null if this app can use it.
 function Get-PortOwner([int]$P) {
+  $programs = @(Get-PortListeners $P)
+  if ($programs.Count -gt 0) { return "another program: $($programs -join ', ')" }
   $names = @(& docker ps --filter "publish=$P" --format '{{.Names}}' 2>$null | Where-Object { $_ })
   if ($names -contains 'crag-nginx') { return $null }          # our own app from a previous start
   if ($names.Count -gt 0) { return "the Docker container '$($names -join "', '")'" }
-  $listener = $null
-  try {
-    $listener = New-Object System.Net.Sockets.TcpListener ([System.Net.IPAddress]::Any), $P
-    $listener.Start()
-    return $null
-  } catch {
-    return 'another program'
-  } finally {
-    if ($listener) { try { $listener.Stop() } catch { } }
+  foreach ($address in @([System.Net.IPAddress]::Any, [System.Net.IPAddress]::IPv6Any)) {
+    $listener = $null
+    try {
+      $listener = New-Object System.Net.Sockets.TcpListener $address, $P
+      $listener.Start()
+    } catch {
+      if ($address -eq [System.Net.IPAddress]::Any) { return 'another program' }   # IPv6 may simply be off
+    } finally {
+      if ($listener) { try { $listener.Stop() } catch { } }
+    }
   }
+  return $null
 }
 
 function Invoke-Compose([string[]]$ComposeArgs) {
@@ -225,9 +245,14 @@ if (-not $useHostOllama) {
 }
 
 Write-Step 'Waiting for the app to answer (the first start downloads the search models)'
-$local = "http://localhost:$Port"
+# 127.0.0.1, not "localhost": Windows may resolve localhost to IPv6 ::1, where another
+# program can be listening on the same port.
+$local = "http://127.0.0.1:$Port"
+$localOk = $false
 $deadline = (Get-Date).AddMinutes($StartupTimeoutMinutes)
-while (-not (Test-Http "$local/api/health")) {
+$healthySince = $null
+while ($true) {
+  if (Test-Http "$local/api/health") { $localOk = $true; break }
   # a backend that crashes on startup is restarted by Docker over and over: stop early
   $restarts = 0
   [int]::TryParse(((& docker inspect -f '{{.RestartCount}}' crag-backend 2>$null) | Select-Object -First 1), [ref]$restarts) | Out-Null
@@ -235,6 +260,22 @@ while (-not (Test-Http "$local/api/health")) {
     Write-Host ''
     & docker compose @profiles logs --tail 40 backend
     Fail "The backend keeps crashing on startup (restarted $restarts times). Its log is above; send it for help."
+  }
+  # backend healthy but the local address does not reach it: the local port is the problem,
+  # not the app. The public link does not use that port, so carry on.
+  $health = ((& docker inspect -f '{{if .State.Health}}{{.State.Health.Status}}{{end}}' crag-backend 2>$null) | Select-Object -First 1)
+  if ($health -eq 'healthy') {
+    if (-not $healthySince) { $healthySince = Get-Date }
+    elseif (((Get-Date) - $healthySince).TotalSeconds -ge 60) {
+      Write-Host ''
+      Write-Note "The app is running, but $local does not reach it."
+      $others = @(Get-PortListeners $Port)
+      if ($others.Count -gt 0) { Write-Note "Port $Port is also used by: $($others -join ', ')" }
+      Write-Note "For local access, set HTTP_PORT=8090 in .env and run this script again."
+      Write-Host '    nginx log:' -ForegroundColor Yellow
+      & docker compose @profiles logs --tail 10 nginx
+      break
+    }
   }
   if ((Get-Date) -gt $deadline) {
     & docker compose @profiles logs --tail 40 backend
@@ -244,7 +285,7 @@ while (-not (Test-Http "$local/api/health")) {
   Start-Sleep -Seconds 5
 }
 Write-Host ''
-Write-Ok "Running locally at $local"
+if ($localOk) { Write-Ok "Running locally at $local" }
 
 # ------------------------------------------------------------------ 5. public link
 $publicUrl = $null
@@ -259,6 +300,15 @@ if ($NamedTunnel) {
   }
   if (-not $publicUrl) {
     Write-Note 'Could not read the link yet. Run:  docker compose logs tunnel   and look for trycloudflare.com'
+  } else {
+    # a new quick-tunnel address can take a few seconds to start working
+    $publicOk = $false
+    for ($i = 0; $i -lt 8 -and -not $publicOk; $i++) {
+      $publicOk = Test-Http "$publicUrl/api/health" 6
+      if (-not $publicOk) { Start-Sleep -Seconds 4 }
+    }
+    if ($publicOk) { Write-Ok 'Public link checked: the app answers through it.' }
+    else { Write-Note 'The public link did not answer yet. Wait a minute and open it in a browser; if it still fails, run:  docker compose logs tunnel' }
   }
 }
 
@@ -267,7 +317,7 @@ Write-Host ''
 Write-Host '==============================================================' -ForegroundColor Green
 Write-Host ' KL Property Assistant is running' -ForegroundColor Green
 Write-Host '==============================================================' -ForegroundColor Green
-Write-Host " This computer : $local"
+if ($localOk) { Write-Host " This computer : $local" } else { Write-Host " This computer : not reachable on port $Port (see the note above)" -ForegroundColor Yellow }
 if ($publicUrl) {
   Write-Host " Public link   : $publicUrl" -ForegroundColor Cyan
   try { Set-Clipboard -Value $publicUrl; Write-Host '                 (copied to the clipboard)' } catch { }
