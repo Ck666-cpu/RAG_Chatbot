@@ -57,8 +57,14 @@ export class ApiService {
   query(body: { question: string; session_id: number | null; file_filter: string | null }) {
     return this.post<{
       session_id: number; message_id: number | null; answer: string; sources: string[];
-      evidence: Evidence[]; bleu_score: number; grounding_score?: number; confidence: number;
+      evidence: Evidence[]; bleu_score: number; grounding_score?: number | null; confidence: number;
     }>('/crag/query', body);
+  }
+  followups(messageId: number) {
+    return this.post<{ suggestions: string[] }>('/crag/followups', { message_id: messageId });
+  }
+  documentText(name: string) {
+    return this.get<{ file_name: string; text: string; truncated: boolean }>(`/crag/documents/${encodeURIComponent(name)}/text`);
   }
   visualize(text: string, hint = 'visualize this data as a chart') {
     return this.post<{ chart_data: ChartPoint[]; summary: string }>('/crag/visualize', { text, hint });

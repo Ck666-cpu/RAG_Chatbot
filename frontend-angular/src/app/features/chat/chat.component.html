@@ -49,7 +49,7 @@
         } @else if (!messages().length) {
           <div class="welcome">
             <h2>Ask anything about Kuala Lumpur</h2>
-            <p class="muted">Property and tenancy questions, buying costs, neighbourhoods, transport and amenities — answered from
+            <p class="muted">Property and tenancy questions, buying costs, neighbourhoods, transport and amenities — in English, Bahasa Melayu or 中文 — answered from
               @if (documents().length) { your {{ documents().length }} document{{ documents().length === 1 ? '' : 's' }}, } @else { your documents, } with the page and clause cited.</p>
             @if (!documents().length) {
               <div class="alert info">No documents are assigned to you yet. Ask an administrator to give you access.</div>
@@ -85,7 +85,9 @@
                     </div>
                   } @else if (m.evidence?.length) {
                     <div class="meta">
-                      <span class="pill" [class]="level(m.grounding_score)">Grounding {{ (m.grounding_score ?? 0) | number: '1.2-2' }}</span>
+                      @if (m.grounding_score != null) {
+                        <span class="pill" [class]="level(m.grounding_score)" title="How much of the answer's wording appears in the cited excerpts">Grounding {{ m.grounding_score | number: '1.2-2' }}</span>
+                      }
                       <span class="pill" [class]="level(m.confidence)">Confidence {{ ((m.confidence ?? 0) * 100) | number: '1.0-0' }}%</span>
                       <button class="link" (click)="toggleEvidence(i)" [attr.aria-expanded]="openEvidence().has(i)">
                         {{ openEvidence().has(i) ? 'Hide' : 'Show' }} {{ m.evidence!.length }} source{{ m.evidence!.length === 1 ? '' : 's' }}
@@ -96,7 +98,8 @@
                         @for (ev of m.evidence; track $index) {
                           <li>
                             <div class="ev-head"><strong>{{ ev.file_name }}</strong>
-                              <span class="muted">{{ location(ev) }}@if (location(ev)) { · }relevance {{ ev.score | number: '1.2-2' }}</span></div>
+                              <span class="muted">{{ location(ev) }}@if (location(ev)) { · }relevance {{ ev.score | number: '1.2-2' }}</span>
+                              <button class="link open-doc" (click)="openDocument(ev)">Open in document</button></div>
                             <blockquote>{{ ev.excerpt }}</blockquote>
                           </li>
                         }
@@ -127,6 +130,16 @@
                       }
                     </div>
                   }
+
+                  @if (i === lastAssistantIndex() && !busy()) {
+                    @if (m.followups?.length) {
+                      <div class="followups" aria-label="Suggested follow-up questions">
+                        @for (f of m.followups; track f) { <button class="chip" (click)="ask(f)">{{ f }}</button> }
+                      </div>
+                    } @else if (loadingFollowups() === i) {
+                      <div class="followups muted small"><span class="spinner"></span> Suggesting follow-up questions…</div>
+                    }
+                  }
                 }
               </div>
             </div>
@@ -139,7 +152,7 @@
       @if (scope()) { <div class="scoped">Answering from <strong>{{ scope() }}</strong> only <button type="button" class="link" (click)="scope.set('')">clear</button></div> }
       <div class="box">
         <textarea #composer [(ngModel)]="draft" name="draft" rows="1" (keydown)="onKey($event)"
-          placeholder="Ask about a clause, a cost, an area of KL…" aria-label="Your question" maxlength="4000"></textarea>
+          placeholder="Ask about a clause, a cost, an area of KL… (English, Bahasa Melayu or 中文)" aria-label="Your question" maxlength="4000"></textarea>
         @if (busy()) {
           <button class="btn stop" type="button" (click)="stop()"><app-icon name="stop" [size]="16" /> Stop</button>
         } @else {
@@ -149,6 +162,10 @@
       <p class="fine">Answers come only from the uploaded documents and may be incomplete. Not legal advice.</p>
     </form>
   </section>
+
+  @if (viewer(); as v) {
+    <app-document-viewer [fileName]="v.fileName" [excerpt]="v.excerpt" [location]="v.location" (closed)="viewer.set(null)" />
+  }
 
   @if (showSummary()) {
     <app-summary-panel [documents]="documents()" [initial]="scope()" (closed)="showSummary.set(false)" />

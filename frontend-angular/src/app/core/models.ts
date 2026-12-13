@@ -42,7 +42,9 @@ export interface ChatMessage {
   grounding_score?: number | null;
   evidence?: Evidence[];
   feedback?: number | null;
+  language?: string;
   // client-side only
+  followups?: string[];
   streaming?: boolean;
   status?: string;
   refused?: boolean;
@@ -59,10 +61,11 @@ export type StreamEvent =
       message_id: number | null;
       answer: string;
       refused?: boolean;
+      language?: string;
       sources: string[];
       evidence: Evidence[];
-      grounding_score?: number;
-      bleu_score?: number;
+      grounding_score?: number | null;
+      bleu_score?: number | null;
       confidence: number;
     };
 

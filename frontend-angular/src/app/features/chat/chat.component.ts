@@ -1,13 +1,15 @@
 import { Component, ElementRef, OnDestroy, OnInit, computed, inject, signal, viewChild } from '@angular/core';
 import { DecimalPipe } from '@angular/common';
 import { FormsModule } from '@angular/forms';
-import { ApiError, ApiService, errorMessage } from '../../core/api.service';
+import { ApiService, errorMessage } from '../../core/api.service';
+import { REFUSAL, StreamFailure, isTransportFailure } from '../../core/chat-rules';
 import { AuthService } from '../../core/auth.service';
 import { ChatMessage, ChatSession, Evidence } from '../../core/models';
 import { ChartComponent } from '../../shared/chart.component';
 import { IconComponent } from '../../shared/icon.component';
 import { MarkdownPipe } from '../../shared/markdown.pipe';
 import { ToastService } from '../../shared/toast.service';
+import { DocumentViewerComponent } from './document-viewer.component';
 import { SummaryPanelComponent } from './summary-panel.component';
 
 const SUGGESTIONS = [
@@ -19,22 +21,10 @@ const SUGGESTIONS = [
   'What is Bukit Jalil known for?',
 ];
 
-const REFUSAL = /^(no relevant info(r)?mation found|this chatbot (is limited to|answers questions about) kuala lumpur)/i;
-
-/** The stream broke for a reason a plain request might not hit (proxy, tunnel, network). */
-class StreamFailure extends Error {
-  constructor(message: string, public transport: boolean) { super(message); }
-}
-
-function isTransportFailure(e: unknown): boolean {
-  if (e instanceof StreamFailure) return e.transport;
-  if (e instanceof ApiError) return e.status === 0 || e.status >= 500;   // 4xx: a real refusal, don't retry
-  return e instanceof TypeError;   // fetch network error, or a body the proxy cut off
-}
 
 @Component({
   selector: 'app-chat',
-  imports: [FormsModule, DecimalPipe, IconComponent, MarkdownPipe, ChartComponent, SummaryPanelComponent],
+  imports: [FormsModule, DecimalPipe, IconComponent, MarkdownPipe, ChartComponent, SummaryPanelComponent, DocumentViewerComponent],
   templateUrl: './chat.component.html',
   styleUrl: './chat.component.scss',
 })
@@ -59,6 +49,8 @@ export class ChatComponent implements OnInit, OnDestroy {
   openEvidence = signal<Set<number>>(new Set());
   chartLoading = signal<number | null>(null);
   showSummary = signal(false);
+  viewer = signal<{ fileName: string; excerpt: string; location: string } | null>(null);
+  loadingFollowups = signal<number | null>(null);
   showSessions = signal(false);
 
   private abort: AbortController | null = null;
@@ -154,7 +146,8 @@ export class ChatComponent implements OnInit, OnDestroy {
           gotFinal = true;
           this.applyFinal(ev.session_id, {
             id: ev.message_id, content: ev.answer, sources: ev.sources, evidence: ev.evidence, confidence: ev.confidence,
-            grounding_score: ev.grounding_score ?? ev.bleu_score ?? null, refused: ev.refused ?? REFUSAL.test(ev.answer.trim()),
+            grounding_score: ev.grounding_score ?? null, refused: ev.refused ?? REFUSAL.test(ev.answer.trim()),
+            language: ev.language,
           });
         }
       }
@@ -183,7 +176,7 @@ export class ChatComponent implements OnInit, OnDestroy {
       const r = await this.api.query(body);
       this.applyFinal(r.session_id, {
         id: r.message_id, content: r.answer, sources: r.sources, evidence: r.evidence, confidence: r.confidence,
-        grounding_score: r.grounding_score ?? r.bleu_score ?? null, refused: REFUSAL.test(r.answer.trim()),
+        grounding_score: r.grounding_score ?? null, refused: REFUSAL.test(r.answer.trim()),
       });
     } catch (e) {
       this.patchLast({ streaming: false, status: undefined, content: `⚠️ ${errorMessage(e)}` });
@@ -192,6 +185,7 @@ export class ChatComponent implements OnInit, OnDestroy {
 
   private applyFinal(sessionId: number, patch: Partial<ChatMessage>) {
     this.patchLast({ ...patch, streaming: false, status: undefined, timestamp: new Date().toISOString() });
+    if (patch.id && !patch.refused && patch.evidence?.length) this.loadFollowups(this.messages().length - 1);
     if (this.activeId() !== sessionId) {
       this.activeId.set(sessionId);
       this.loadSessions();
@@ -247,6 +241,26 @@ export class ChatComponent implements OnInit, OnDestroy {
     } finally {
       this.chartLoading.set(null);
     }
+  }
+
+  /** Follow-up suggestions for an answer; loaded after it is shown, never blocking it. */
+  async loadFollowups(i: number) {
+    const m = this.messages()[i];
+    if (!m?.id) return;
+    this.loadingFollowups.set(i);
+    try {
+      const res = await this.api.followups(m.id);
+      this.messages.update(list => list.map((x, j) => (j === i ? { ...x, followups: res.suggestions } : x)));
+      if (res.suggestions.length) this.scrollToBottom();
+    } catch {
+      /* suggestions are optional */
+    } finally {
+      if (this.loadingFollowups() === i) this.loadingFollowups.set(null);
+    }
+  }
+
+  openDocument(ev: Evidence) {
+    this.viewer.set({ fileName: ev.file_name, excerpt: ev.excerpt, location: this.location(ev) });
   }
 
   location(ev: Evidence) {
