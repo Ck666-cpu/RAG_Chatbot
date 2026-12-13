@@ -20,6 +20,7 @@
   .\showcase.ps1 -BundledOllama   # run Ollama in Docker even if it is installed on this PC
   .\showcase.ps1 -NoTunnel        # local only: http://localhost:8080
   .\showcase.ps1 -NamedTunnel     # fixed address via CLOUDFLARE_TUNNEL_TOKEN in .env
+  .\showcase.ps1 -NewLink         # app already running: just make a new public link (seconds)
 #>
 [CmdletBinding()]
 param(
@@ -27,6 +28,7 @@ param(
   [switch]$BundledOllama,
   [switch]$NoTunnel,
   [switch]$NamedTunnel,
+  [switch]$NewLink,
   [int]$Port = 0,
   [int]$StartupTimeoutMinutes = 20
 )
@@ -113,6 +115,40 @@ function Get-PortOwner([int]$P) {
   return $null
 }
 
+# Starts a NEW quick tunnel and returns @{ Url = ...; Ok = $true/$false }.
+# Quick-tunnel links die for good when the connection drops (PC asleep, network
+# change: "Tunnel not found" in the log), so every run recreates the tunnel and
+# reads only the log lines written after that.
+function New-QuickTunnel([string[]]$TunnelProfiles) {
+  $since = [DateTime]::UtcNow.AddSeconds(-2).ToString('yyyy-MM-ddTHH:mm:ssZ')
+  & docker compose @TunnelProfiles up -d --force-recreate --no-deps tunnel | Out-Host
+  $url = $null
+  for ($i = 0; $i -lt 45 -and -not $url; $i++) {
+    $log = (& docker compose @TunnelProfiles logs --since $since tunnel 2>&1 | Out-String)
+    $found = [regex]::Matches($log, 'https://[a-z0-9-]+\.trycloudflare\.com')
+    if ($found.Count -gt 0) { $url = $found[$found.Count - 1].Value } else { Start-Sleep -Seconds 2 }
+  }
+  $ok = $false
+  if ($url) {
+    # a new address can take a few seconds to start working
+    for ($i = 0; $i -lt 8 -and -not $ok; $i++) {
+      $ok = Test-Http "$url/api/health" 6
+      if (-not $ok) { Start-Sleep -Seconds 4 }
+    }
+  }
+  return @{ Url = $url; Ok = $ok }
+}
+
+function Write-PublicLink($Tunnel) {
+  if (-not $Tunnel.Url) {
+    Write-Note 'Could not read the link yet. Run:  docker compose logs --since 2m tunnel   and look for trycloudflare.com'
+  } elseif ($Tunnel.Ok) {
+    Write-Ok 'Public link checked: the app answers through it.'
+  } else {
+    Write-Note 'The public link did not answer yet. Wait a minute and open it; if it still fails, run:  .\showcase.ps1 -NewLink'
+  }
+}
+
 function Invoke-Compose([string[]]$ComposeArgs) {
   # Out-Host: show docker's output on screen. Without it the output becomes part of
   # this function's return value and the exit-code check misreads success as failure.
@@ -196,6 +232,25 @@ if ((Get-Setting $settings 'APP_ENV' 'development') -eq 'production') {
 }
 if ($NamedTunnel -and (Get-Setting $settings 'CLOUDFLARE_TUNNEL_TOKEN' '') -eq '') {
   Fail 'CLOUDFLARE_TUNNEL_TOKEN is empty in .env. Add the token of your Cloudflare tunnel, or run without -NamedTunnel.'
+}
+
+# ------------------------------------------------------------------ new link only
+if ($NewLink) {
+  $running = ((& docker inspect -f '{{.State.Running}}' crag-nginx 2>$null) | Out-String).Trim()
+  if ($running -ne 'true') { Fail 'The app is not running. Start it with:  .\showcase.ps1' }
+  Write-Step 'Creating a new public link (Cloudflare quick tunnel)'
+  $tunnel = New-QuickTunnel @('--profile', 'tunnel')
+  Write-PublicLink $tunnel
+  if ($tunnel.Url) {
+    Write-Host ''
+    Write-Host " Public link : $($tunnel.Url)" -ForegroundColor Cyan
+    try { Set-Clipboard -Value $tunnel.Url; Write-Host '               (copied to the clipboard)' } catch { }
+    if ((Get-Setting $settings 'DEMO_MODE' 'false') -eq 'true') {
+      Write-Host (" Demo login  : {0} / {1}" -f (Get-Setting $settings 'DEMO_USERNAME' 'demo'), (Get-Setting $settings 'DEMO_PASSWORD' ''))
+    }
+    Write-Host ''
+  }
+  exit 0
 }
 
 # ------------------------------------------------------------------ 3. Ollama
@@ -292,24 +347,10 @@ $publicUrl = $null
 if ($NamedTunnel) {
   Write-Ok 'Named tunnel started: use the hostname you configured in Cloudflare.'
 } elseif (-not $NoTunnel) {
-  Write-Step 'Opening the public link (Cloudflare quick tunnel)'
-  for ($i = 0; $i -lt 45 -and -not $publicUrl; $i++) {
-    $log = (& docker compose @profiles logs tunnel 2>&1 | Out-String)
-    $m = [regex]::Match($log, 'https://[a-z0-9-]+\.trycloudflare\.com')
-    if ($m.Success) { $publicUrl = $m.Value } else { Start-Sleep -Seconds 2 }
-  }
-  if (-not $publicUrl) {
-    Write-Note 'Could not read the link yet. Run:  docker compose logs tunnel   and look for trycloudflare.com'
-  } else {
-    # a new quick-tunnel address can take a few seconds to start working
-    $publicOk = $false
-    for ($i = 0; $i -lt 8 -and -not $publicOk; $i++) {
-      $publicOk = Test-Http "$publicUrl/api/health" 6
-      if (-not $publicOk) { Start-Sleep -Seconds 4 }
-    }
-    if ($publicOk) { Write-Ok 'Public link checked: the app answers through it.' }
-    else { Write-Note 'The public link did not answer yet. Wait a minute and open it in a browser; if it still fails, run:  docker compose logs tunnel' }
-  }
+  Write-Step 'Opening a new public link (Cloudflare quick tunnel)'
+  $tunnel = New-QuickTunnel $profiles
+  $publicUrl = $tunnel.Url
+  Write-PublicLink $tunnel
 }
 
 # ------------------------------------------------------------------ summary
@@ -321,7 +362,8 @@ if ($localOk) { Write-Host " This computer : $local" } else { Write-Host " This 
 if ($publicUrl) {
   Write-Host " Public link   : $publicUrl" -ForegroundColor Cyan
   try { Set-Clipboard -Value $publicUrl; Write-Host '                 (copied to the clipboard)' } catch { }
-  Write-Host '                 A new link is created each time the app starts.'
+  Write-Host '                 A new link is created each time you run this script.'
+  Write-Host '                 Link stopped working (PC slept, network changed)? Run: .\showcase.ps1 -NewLink'
 }
 if ((Get-Setting $settings 'DEMO_MODE' 'false') -eq 'true') {
   Write-Host (" Demo login    : {0} / {1}  (or the 'Use demo account' button)" -f (Get-Setting $settings 'DEMO_USERNAME' 'demo'), (Get-Setting $settings 'DEMO_PASSWORD' ''))

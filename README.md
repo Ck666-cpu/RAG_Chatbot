@@ -305,12 +305,15 @@ account is created; your own uploads, users and chats are kept between runs.
 
 | Command | What it does |
 | ------- | ------------ |
+| `.\showcase.ps1 -NewLink` | App already running: make a fresh public link in seconds |
 | `.\showcase.ps1 -Stop` | Stop everything (data is kept) |
 | `.\showcase.ps1 -NoTunnel` | Local only, no public link |
 | `.\showcase.ps1 -BundledOllama` | Use Ollama in Docker even if the app is installed |
 
 **Before the interview:** start it 10 minutes early and ask one question so the model is loaded. Keep the PC awake
-(disable sleep) and on a stable connection. The quick-tunnel link changes every time you start; send the new one.
+(disable sleep) and on a stable connection. A quick-tunnel link stops working for good if the connection drops
+(for example when the PC sleeps; the tunnel log then shows "Tunnel not found"). Run `.\showcase.ps1 -NewLink`
+for a new one; every run of the script also creates a new link, so send the latest.
 
 **Fixed address (optional):** with a free Cloudflare account and a domain managed by Cloudflare, create a tunnel in
 *Zero Trust → Networks → Tunnels*, add a public hostname pointing to `http://nginx:80`, put the tunnel token in
